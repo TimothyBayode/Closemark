@@ -1,0 +1,33 @@
+{
+  "position": "2BvcMAcajTwcqGKwatkkCmQRPucGKMKXDjfQNuwc5Dm6",
+  "reference": "4agFD9gMMkMZQxnJQZY5LSf5wyzgQgisG3Eanj1J4Qeq",
+  "start": 1796145027,
+  "end": 1796145327,
+  "maxGapSeconds": 40,
+  "minimumReserveMicros": 5000000,
+  "samples": [
+    { "slot": 528375568, "time": 1796144981, "minReserve": 91883864, "yesMicros": 442486 },
+    { "slot": 528375635, "time": 1796144997, "minReserve": 91883252, "yesMicros": 442486 },
+    { "slot": 528375704, "time": 1796145013, "minReserve": 91882641, "yesMicros": 442486 },
+    { "slot": 528375769, "time": 1796145029, "minReserve": 91882029, "yesMicros": 442486 },
+    { "slot": 528375836, "time": 1796145045, "minReserve": 91881418, "yesMicros": 442486 },
+    { "slot": 528375901, "time": 1796145061, "minReserve": 91880807, "yesMicros": 442486 },
+    { "slot": 528375969, "time": 1796145078, "minReserve": 91880157, "yesMicros": 442486 },
+    { "slot": 528376036, "time": 1796145094, "minReserve": 91879546, "yesMicros": 442486 },
+    { "slot": 528376101, "time": 1796145109, "minReserve": 91878972, "yesMicros": 442486 },
+    { "slot": 528376168, "time": 1796145125, "minReserve": 91878361, "yesMicros": 442486 },
+    { "slot": 528376235, "time": 1796145141, "minReserve": 91877749, "yesMicros": 442486 },
+    { "slot": 528376301, "time": 1796145157, "minReserve": 91877138, "yesMicros": 442486 },
+    { "slot": 528376367, "time": 1796145173, "minReserve": 91876527, "yesMicros": 442486 },
+    { "slot": 528376433, "time": 1796145189, "minReserve": 91875915, "yesMicros": 442486 },
+    { "slot": 528376499, "time": 1796145205, "minReserve": 91875304, "yesMicros": 442486 },
+    { "slot": 528376565, "time": 1796145221, "minReserve": 91874692, "yesMicros": 442486 },
+    { "slot": 528376632, "time": 1796145237, "minReserve": 91874081, "yesMicros": 442486 },
+    { "slot": 528376698, "time": 1796145253, "minReserve": 91873469, "yesMicros": 442486 },
+    { "slot": 528376769, "time": 1796145270, "minReserve": 91872820, "yesMicros": 442486 },
+    { "slot": 528376835, "time": 1796145286, "minReserve": 91872208, "yesMicros": 442486 },
+    { "slot": 528376900, "time": 1796145302, "minReserve": 91871597, "yesMicros": 442486 },
+    { "slot": 528376965, "time": 1796145317, "minReserve": 91871023, "yesMicros": 442486 },
+    { "slot": 528377031, "time": 1796145333, "minReserve": 91870412, "yesMicros": 442486 }
+  ]
+}

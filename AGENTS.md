@@ -1,0 +1,68 @@
+# Closemark agent handover
+
+## Ownership and product
+
+**Timothy owns the frontend.** Teammate agents should work on the Solana program, backend services, CLI tools, data and integration tests. Leave routes, pages, components, styles, browser wallet hooks and browser trading modules to Timothy—including `pages/Markets.tsx`, `components/markets/`, `hooks/use-devnet-wallet.ts`, and `lib/predict-market.ts`. Agree on API inputs, responses and errors with him so he can connect the UI. The legacy football screens still use TxLINE and `mock/`; keep those dependencies working and out of the new market data.
+
+Closemark is a **public exchange for trading real-world event odds on Solana**. A funded wallet takes a position against available liquidity directly from the market. Counterparty selection and matching happen through the exchange; sharing an invite or finding another trader is not part of the product.
+
+- **PREDICT spot:** Users buy or sell YES/NO outcome tokens. The named event source determines the verdict; each winning token redeems for one unit of collateral.
+- **Closemark deadline future:** The first derivative is a fully collateralized, dated contract with a perp-style interface. `Long · Odds Up` gains when the YES price rises; `Short · Odds Down` gains when it falls. Both sides use the same YES price. The contract settles against the price over a scheduled window, which can end before the event resolves. PREDICT supplies the reference price and spot execution; Closemark futures use their own collateral. Funding, leverage, liquidations, a secondary order book and a separate verdict-settled derivative are outside the current MVP.
+
+## What works — verified on Dec. 1, 2026
+
+| Area | Status and where to look |
+| --- | --- |
+| Fed rate-cut market | The [PREDICT devnet reference pool](https://explorer.solana.com/address/4agFD9gMMkMZQxnJQZY5LSf5wyzgQgisG3Eanj1J4Qeq?cluster=devnet) asks whether the Fed will cut rates in December 2026. Use this pool for integration tests. |
+| Browser spot trading | `/markets` shows the live marks and a real Wallet Standard YES/NO buy/sell ticket with fees, minimum output and Explorer receipts. The production preview and browser approval flow were checked; a [NO buy](https://explorer.solana.com/tx/6m8XjSoq9XrTngkBHyKDGQkrVvSCuQJWZH6bRoKKh8MwV7KEXLNgsahV77xXupxKWrAcbecRTYZDtdsELwPJGbp?cluster=devnet) and a [YES sale](https://explorer.solana.com/tx/4eRbnXqiiDJfhLrVsvbSf55c7mDvcNoDk9fbGiUSur6eYVM58PU61z65o2yNj1z5prfB9gRya3?cluster=devnet) confirmed through the same trade code. |
+| Deadline panel | The page shows a countdown, collateral, payout and P&L calculator, plus a link to the verified round. Its Dec. 4 schedule (13:29 UTC cutoff, 13:30–13:35 UTC observation) is a **preview**. Public futures quotes and fills are pending. |
+| Deadline escrow | [Deployed on devnet](https://explorer.solana.com/address/6ufYtSkbXJmPu6Eq2y8qs3PXX9Z7ch9oXa9ABKx1hb2s?cluster=devnet). The program in [`programs/deadline-escrow/src/lib.rs`](programs/deadline-escrow/src/lib.rs) supports a fully funded match, resolver-attested settlement, refunds and once-only claims. It has no early-close instruction. |
+| End-to-end escrow proof | The [devnet position](https://explorer.solana.com/address/2BvcMAcajTwcqGKwatkkCmQRPucGKMKXDjfQNuwc5Dm6?cluster=devnet) matched 100 contracts, locked 100 mUSDC and settled from a five-minute PREDICT window at 44.2486¢. The long received 44.2486 mUSDC, the short 55.7514 mUSDC, and the vault returned to zero. [Saved observations](programs/deadline-escrow/fed-devnet-observations.json) reproduce the mark and on-chain hash. The [escrow README](programs/deadline-escrow/README.md) links all receipts. |
+
+`scripts/deadline-devnet.cjs` is the two-wallet **protocol test** used for that proof. It loads both test keys, pays from the long wallet and uses that wallet as resolver. The public flow must clear against available liquidity and designate a separate resolver. The test wallet fills, escrow receipts and CLI output are integration evidence, not user traction.
+
+## Next backend work
+
+### 1. Public futures quotes and fills — first priority
+
+Start with one Fed series and a funded devnet market maker that automatically takes the other side. Reuse the deployed escrow and transaction builders in [`scripts/lib/deadline.cjs`](scripts/lib/deadline.cjs). The current `open` needs signatures from the long, the short, and the fresh position account; the trader supplies only their wallet signature. Use the funded maker as the counterparty and keep its key on the server.
+
+- Agree on the reference pool, program, resolver, cutoff, observation and refund timestamps, fee payer and funded size limits before quoting. The reference pool must stay open beyond the observation window. Keep the page's preview schedule and the executable series distinct until those terms are agreed.
+- Give Timothy an interface for market terms and available size, firm quotes (side, quantity, integer entry price, collateral, expiry), the exact transaction to approve, and fill status (position address, transaction signature, confirmation or error). Encode token amounts as integer base units across this boundary.
+- Bind a quote to the trader and exact transaction. Have the trader sign first; before the maker co-signs and submits, verify the message and trader signature, then recheck quote expiry, cutoff and available maker collateral. Build and validate the intended devnet instruction set on the server. Keep a stable position address for each quote and check its on-chain status before retrying so a dropped response cannot create a second fill. Handle competing quotes without overcommitting collateral.
+- Acceptance: a funded wallet can get an executable quote and open either side without arranging a match. Verify the on-chain position and both collateral transfers, rejection of expired or altered quotes, and safe retries. Get this path working before adding early exits. A whole-position early close against a maker quote is the next program extension and needs a versioned program change and regression tests.
+
+### 2. Separate resolver and settlement evidence
+
+Once the shared series terms are agreed, this can be built in parallel with quoting. Reuse `readPredictMarket` in [`scripts/lib/devnet.cjs`](scripts/lib/devnet.cjs) and `calculateTwap`, `settleInstruction`, `refundInstruction` and `claimInstruction` in [`scripts/lib/deadline.cjs`](scripts/lib/deadline.cjs).
+
+- Collect and persist confirmed pool samples by window without depending on a browser session. The proven settings are a five-minute window, sampling about every 15 seconds, at least two contributing observations, a 40-second maximum coverage gap and at least five tokens in each time-adjusted reserve. Use confirmed block timestamps and round the time-weighted average down to one micro-mUSDC. Use the same observations for positions with the same reference and window.
+- Settle once with the independently designated resolver after the window ends and before the refund deadline. Publish the observation data and the settlement signature; hash the canonical observation JSON used to substantiate each payout. The program verifies the resolver, timing, price bounds, and payout rules; the resolver attests to the observations. Surface stale or insufficient data so the position can take the permissionless refund path after grace (90 seconds in the test).
+- Give Timothy chain-backed position status, collateral, payout/claim status and links to evidence and receipts. Claiming is a wallet-signed action. Verify that restarting the resolver, resuming an interrupted round or retrying a claim cannot settle or pay twice.
+
+### 3. One sourced event and measurable PREDICT activity
+
+- Start with the [Dec. 4 U.S. jobs report](https://www.bls.gov/schedule/news_release/empsit.htm) ahead of the [Dec. 9 Fed decision](https://www.federalreserve.gov/newsevents/2026-december.htm). Give the UI a source URL, scheduled or actual publication time, and observed price moves with timestamps. Treat timing as context; don't attribute a trade to a headline without evidence. Broader alerting and cross-venue comparison can follow the end-to-end demo.
+- Verify who controls market resolution and use agreed event rules when selecting a public demo pool. Report distinct trading wallets, confirmed PREDICT swaps, collateral volume and fees attributable to Closemark. Label the cluster and mUSDC, and confirm whether Spark counts devnet activity. Keep demo transactions and futures fills separate from user activity on the pm-AMM.
+
+## Contract and repo conventions
+
+- For `N` contracts entered at YES price `p`, the long escrows `N × p` and the short `N × (1 − p)`. At settlement mark `m`, they claim `N × m` and `N × (1 − m)` respectively. At 100 contracts, 60¢ entry and 52¢ settlement, their deposits are 60/40 mUSDC and payouts are 52/48. Use integer base units (six decimals) and complementary amounts so amounts always sum to the escrow. A refund returns the original deposits.
+- Use Solana devnet for demos. Check the RPC cluster and mint together: PREDICT uses the same program ID on mainnet and devnet. `VITE_` variables are public. Keep signing keys, RPC secrets and generated artifacts out of the browser and repo. The PREDICT faucet supplied mUSDC but no SOL in our test; fund fee-paying devnet wallets separately when needed.
+- Start with the [PREDICT builder kit](https://predict-pm-amm.dev/hackathon.md), [SDK reference](https://predict-pm-amm.dev/llms.txt) and [quote helpers](https://predict-pm-amm.dev/helpers/pm-amm-helpers.ts). Use fees and time-adjusted reserves for executable quotes. Show the reference price and executable entry separately.
+
+## Reproduce and submit
+
+The verified environment was Node 24 and Agave 4.4.2 with `cargo-build-sbf`. Run from the project root:
+
+```sh
+npm ci
+npm run build
+cargo build-sbf --manifest-path programs/deadline-escrow/Cargo.toml -- --locked
+npm run test:deadline
+npm run predict:devnet
+```
+
+The production build and all five escrow tests passed, including settlement price changes, duplicate claims, refunds, atomic funding and TWAP validation. `npm run predict:devnet` only quotes; use `--swap` to submit real devnet test trades. See the [escrow README](programs/deadline-escrow/README.md) for `npm run deadline:devnet` and reproduction commands. Use `npm run dev` and open `/markets` to see the current page.
+
+**Demo goal:** One public Fed event, one deadline future and one sourced alert. Show a real PREDICT swap, a trader opening a long or short against available liquidity, and an on-chain payout before the event verdict. Include a public repo, a short demo and transaction links. Identify the hackathon work built on top of the existing frontend. The submission cutoff is **Dec. 8, 2026, 4:00 p.m. ET (21:00 UTC)**.
