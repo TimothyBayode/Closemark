@@ -1,0 +1,155 @@
+const { ACCOUNT_SIZE, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync, unpackAccount, unpackMint } = require('@solana/spl-token')
+const { Connection, PublicKey, SystemProgram } = require('@solana/web3.js')
+const { COLLATERAL, ONE_USDC, POSITION_LEN, PREDICT_PROGRAM } = require('../../scripts/lib/deadline.cjs')
+const { COMMITMENT, assertDevnet, predictReader, readPredictMarket } = require('../../scripts/lib/devnet.cjs')
+const { isSecond, loadSeriesIdentity } = require('./series.cjs')
+
+const LOADER = new PublicKey('BPFLoaderUpgradeab1e11111111111111111111111')
+const FINALIZED = 'finalized'
+
+class DevnetReadError extends Error {}
+
+function asAmount(value) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new DevnetReadError('RPC returned an invalid amount')
+  return BigInt(value)
+}
+
+function requireSlot(slot, min = 0) {
+  if (!Number.isSafeInteger(slot) || slot < min) throw new DevnetReadError('RPC returned a stale or invalid slot')
+  return slot
+}
+
+function defaultConnection() {
+  const endpoint = process.env.CLOSEMARK_DEVNET_RPC_URL ?? 'https://api.devnet.solana.com'
+  return new Connection(endpoint, {
+    commitment: COMMITMENT, disableRetryOnRateLimit: true,
+    fetch: (input, options) => fetch(input, { ...options, signal: AbortSignal.timeout(12_000) }),
+  })
+}
+
+function requireProgram(info, name) {
+  if (!info?.executable || !info.owner.equals(LOADER)) throw new DevnetReadError(`${name} is not an executable devnet program`)
+}
+
+function spendableCollateral(ata, info, wallet) {
+  if (!info) return 0n
+  const account = unpackAccount(ata, info, TOKEN_PROGRAM_ID)
+  if (!account.owner.equals(wallet) || !account.mint.equals(COLLATERAL)) throw new DevnetReadError('Unexpected mUSDC token account')
+  return account.isInitialized && !account.isFrozen ? account.amount : 0n
+}
+
+async function createDevnetReader({ config: source, connection = defaultConnection() }) {
+  const { config, program, reference } = loadSeriesIdentity(source)
+  await assertDevnet(connection)
+  const { context, value } = await connection.getMultipleAccountsInfoAndContext([program, PREDICT_PROGRAM, COLLATERAL], { commitment: COMMITMENT })
+  const identitySlot = requireSlot(context.slot)
+  requireProgram(value[0], 'Closemark escrow')
+  requireProgram(value[1], 'PREDICT')
+  const mint = unpackMint(COLLATERAL, value[2], TOKEN_PROGRAM_ID)
+  if (!mint.isInitialized || mint.decimals !== config.collateral.decimals) throw new DevnetReadError('Expected an initialized six-decimal devnet mUSDC mint')
+  const predict = predictReader(connection)
+  const confirmedRead = { commitment: COMMITMENT, minContextSlot: identitySlot }
+
+  async function readMarket(pool = reference) {
+    if (!reference.equals(pool)) throw new DevnetReadError('The requested pool is not the configured Fed reference')
+    const sample = await readPredictMarket(predict, reference, { minContextSlot: identitySlot })
+    if (!isSecond(sample.time) || !isSecond(sample.end)) throw new DevnetReadError('The PREDICT pool timestamps are invalid')
+    let yesPriceBaseUnits = null
+    if (sample.open) {
+      if (!Number.isFinite(sample.price) || sample.price < 0 || sample.price > 1) throw new DevnetReadError('The PREDICT YES price is invalid')
+      yesPriceBaseUnits = BigInt(Math.round(sample.price * Number(ONE_USDC)))
+    }
+    return { ...sample, yesPriceBaseUnits, minReserveBaseUnits: asAmount(sample.minReserve) }
+  }
+
+  async function readFunding({ maker, trader, minContextSlot = 0 }) {
+    const makerAta = getAssociatedTokenAddressSync(COLLATERAL, maker)
+    const traderAta = trader && getAssociatedTokenAddressSync(COLLATERAL, trader)
+    const keys = traderAta ? [maker, makerAta, traderAta] : [maker, makerAta]
+    const min = Math.max(identitySlot, requireSlot(minContextSlot))
+    const { context, value: [payer, makerTokens, traderTokens] } = await connection.getMultipleAccountsInfoAndContext(keys,
+      { commitment: COMMITMENT, minContextSlot: min })
+    requireSlot(context.slot, min)
+    if (payer && (!payer.owner.equals(SystemProgram.programId) || payer.data.length !== 0 || payer.executable)) {
+      throw new DevnetReadError('The maker fee payer must be a plain system wallet')
+    }
+    return {
+      makerLamports: payer ? asAmount(payer.lamports) : 0n,
+      makerCollateral: spendableCollateral(makerAta, makerTokens, maker),
+      traderCollateral: traderAta ? spendableCollateral(traderAta, traderTokens, trader) : 0n,
+    }
+  }
+
+  async function getRent() {
+    const [position, vault] = await Promise.all([POSITION_LEN, ACCOUNT_SIZE].map(size => connection.getMinimumBalanceForRentExemption(size, COMMITMENT)))
+    return { positionRent: asAmount(position), vaultRent: asAmount(vault) }
+  }
+
+  async function getLatestBlockhash() {
+    const { context, value } = await connection.getLatestBlockhashAndContext(confirmedRead)
+    requireSlot(context.slot, identitySlot)
+    return value
+  }
+
+  async function isBlockhashValid(blockhash) {
+    const { context, value } = await connection.isBlockhashValid(blockhash, confirmedRead)
+    requireSlot(context.slot, identitySlot)
+    return value
+  }
+
+  async function getFee(message) {
+    const { context, value } = await connection.getFeeForMessage(message, COMMITMENT)
+    requireSlot(context.slot, identitySlot)
+    return value === null ? null : asAmount(value)
+  }
+
+  async function inspectFill({ signature, positionAddress, lastValidBlockHeight }) {
+    const positionKey = new PublicKey(positionAddress)
+    requireSlot(lastValidBlockHeight, 1)
+    async function readSignature(min = 0) {
+      const { context, value: [status] } = await connection.getSignatureStatuses([signature], { searchTransactionHistory: true })
+      const slot = requireSlot(context.slot, min)
+      if (status) {
+        requireSlot(status.slot)
+        if (status.slot > slot) throw new DevnetReadError('RPC returned an inconsistent signature slot')
+      }
+      return { status, slot }
+    }
+    async function readPosition(commitment, minContextSlot) {
+      const { context, value } = await connection.getAccountInfoAndContext(positionKey, { commitment, minContextSlot })
+      return { position: value, contextSlot: requireSlot(context.slot, minContextSlot) }
+    }
+
+    let signatureRead = await readSignature()
+    let expiredAtSlot = null
+    if (!signatureRead.status) {
+      const root = await connection.getEpochInfo(FINALIZED)
+      if (requireSlot(root.blockHeight) > lastValidBlockHeight) {
+        expiredAtSlot = requireSlot(root.absoluteSlot)
+        // Recheck history after observing finality. The first read could have
+        // missed a transaction that landed before the blockhash expired.
+        signatureRead = await readSignature(expiredAtSlot)
+      }
+    }
+
+    const { status, slot } = signatureRead
+    if (status) {
+      if (status.err === null && ['confirmed', FINALIZED].includes(status.confirmationStatus)) {
+        return { signatureStatus: 'confirmed', blockhashExpired: false,
+          ...await readPosition(COMMITMENT, Math.max(identitySlot, status.slot)) }
+      }
+      if (status.err != null && status.confirmationStatus === FINALIZED) {
+        return { signatureStatus: 'failed', blockhashExpired: false, ...await readPosition(FINALIZED, status.slot) }
+      }
+      return { signatureStatus: 'pending', blockhashExpired: false, position: null, contextSlot: slot }
+    }
+    const observed = expiredAtSlot === null ? await readPosition(COMMITMENT, identitySlot) : await readPosition(FINALIZED, expiredAtSlot)
+    return { signatureStatus: 'missing', ...observed, blockhashExpired: expiredAtSlot !== null && observed.position === null }
+  }
+
+  // No signer is loaded, and the port deliberately cannot broadcast.
+  return Object.freeze({ kind: 'devnet-readonly', identitySlot, readMarket, readFunding, getRent, getLatestBlockhash,
+    isBlockhashValid, getFee, inspectFill })
+}
+
+module.exports = { createDevnetReader, DevnetReadError }

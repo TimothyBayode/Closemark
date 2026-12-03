@@ -1,0 +1,38 @@
+{
+  "seriesId": "fed-cut-dec-2026-devnet-v1",
+  "status": "draft",
+  "cluster": "devnet",
+  "escrowProgram": "6ufYtSkbXJmPu6Eq2y8qs3PXX9Z7ch9oXa9ABKx1hb2s",
+  "reference": {
+    "program": "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y",
+    "pool": "4agFD9gMMkMZQxnJQZY5LSf5wyzgQgisG3Eanj1J4Qeq"
+  },
+  "collateral": {
+    "symbol": "mUSDC",
+    "mint": "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ",
+    "decimals": 6
+  },
+  "schedule": {
+    "cutoff": null,
+    "start": null,
+    "end": null,
+    "refundAfter": null
+  },
+  "resolver": null,
+  "execution": {
+    "maker": null,
+    "feePayerRole": "maker",
+    "pricingPolicy": null,
+    "maxContractsPerQuote": "10",
+    "maxReservedMakerCollateralBaseUnits": "10000000",
+    "quoteTtlSeconds": 30
+  },
+  "settlement": {
+    "windowSeconds": 300,
+    "refundGraceSeconds": 90,
+    "sampleIntervalSeconds": 15,
+    "minObservations": 2,
+    "maxCoverageGapSeconds": 40,
+    "minReserveBaseUnits": "5000000"
+  }
+}

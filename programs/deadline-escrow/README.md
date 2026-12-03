@@ -4,9 +4,11 @@ Two wallets co-sign a match on Solana, locking complementary amounts of devnet m
 
 The two-wallet command below is a protocol test. Closemark's public trading flow will supply the opposite side from available liquidity when a trader opens a position.
 
+See the [Fed devnet quote/fill API draft](../../backend/deadline/quote-fill-api.md) for the proposed public flow and series terms.
+
 ## Build and test
 
-The tested environment uses Node 24 and Agave 4.4.2 with `cargo-build-sbf`. The local tests use LiteSVM to execute the compiled Solana program.
+Use Node 24 and Agave 4.4.2 with `cargo-build-sbf` on a host supported by LiteSVM. The local suite runs the compiled program for the protocol tests and for backend-generated long and short fills. The latter verify one trader signature per fill, maker-funded rent and fees, both token debits and the vault credit, and retry after a lost response. No devnet RPC or wallet is required.
 
 ```sh
 npm ci

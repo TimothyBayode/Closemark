@@ -10,7 +10,9 @@
     "lint": "eslint .",
     "predict:devnet": "node scripts/predict-devnet.cjs",
     "deadline:devnet": "node scripts/deadline-devnet.cjs",
-    "test:deadline": "node --test scripts/deadline.test.cjs"
+    "deadline:devnet:check": "node backend/deadline/check-devnet.cjs",
+    "test:deadline": "node --test scripts/deadline.test.cjs",
+    "test:deadline:backend": "node --test backend/deadline/test/*.test.cjs"
   },
   "dependencies": {
     "@anchor-lang/core": "1.0.1",

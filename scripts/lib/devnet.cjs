@@ -4,16 +4,19 @@ const { AnchorProvider, Wallet } = require('@anchor-lang/core')
 const { PmAmmClient } = require('@pm-amm/sdk')
 const { i80f48ToNumber, priceFromReserves } = require('@pm-amm/sdk/math')
 const { getAssociatedTokenAddressSync } = require('@solana/spl-token')
-const { Connection, Keypair } = require('@solana/web3.js')
+const { Connection, Keypair, PublicKey } = require('@solana/web3.js')
 const { COLLATERAL, PREDICT_PROGRAM } = require('./deadline.cjs')
 
 const COMMITMENT = 'confirmed'
 const GENESIS = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
 
-async function connectDevnet() {
-  const connection = new Connection(process.env.CLOSEMARK_DEVNET_RPC_URL ?? 'https://api.devnet.solana.com', COMMITMENT)
+async function assertDevnet(connection) {
   if (await connection.getGenesisHash() !== GENESIS) throw new Error('The RPC is not a Solana devnet endpoint')
   return connection
+}
+
+function connectDevnet() {
+  return assertDevnet(new Connection(process.env.CLOSEMARK_DEVNET_RPC_URL ?? 'https://api.devnet.solana.com', COMMITMENT))
 }
 
 async function loadKeypair(path) {
@@ -24,14 +27,26 @@ async function loadKeypair(path) {
   return Keypair.fromSecretKey(Uint8Array.from(bytes))
 }
 
-function predictClient(connection, signer) {
-  const provider = new AnchorProvider(connection, new Wallet(signer), { commitment: COMMITMENT })
+function predictClientWithWallet(connection, wallet) {
+  const provider = new AnchorProvider(connection, wallet, { commitment: COMMITMENT })
   return PmAmmClient.fromProvider(provider, PREDICT_PROGRAM, COLLATERAL)
 }
 
-async function readPredictMarket(client, address) {
-  const { context, value } = await client.connection.getAccountInfoAndContext(address, COMMITMENT)
+function predictClient(connection, signer) {
+  return predictClientWithWallet(connection, new Wallet(signer))
+}
+
+function predictReader(connection) {
+  const cannotSign = async () => { throw new Error('The PREDICT reader cannot sign transactions') }
+  return predictClientWithWallet(connection, {
+    publicKey: PublicKey.default, signTransaction: cannotSign, signAllTransactions: cannotSign,
+  })
+}
+
+async function readPredictMarket(client, address, { minContextSlot } = {}) {
+  const { context, value } = await client.connection.getAccountInfoAndContext(address, { commitment: COMMITMENT, minContextSlot })
   if (!value?.owner.equals(PREDICT_PROGRAM)) throw new Error('No PREDICT market was found at that address')
+  if (minContextSlot != null && context.slot < minContextSlot) throw new Error('The PREDICT sample is older than the requested slot')
   const market = client.program.coder.accounts.decode('market', value.data)
   if (!market.collateralMint.equals(COLLATERAL)) throw new Error('The market does not use devnet mUSDC')
 
@@ -88,5 +103,5 @@ function tokenBalances(receipt, mint, owner, allowNewAccount = false) {
 }
 
 module.exports = {
-  COMMITMENT, connectDevnet, loadKeypair, predictClient, readPredictMarket, formatAmount, explorer, readReceipt, tokenBalances,
+  COMMITMENT, assertDevnet, connectDevnet, loadKeypair, predictClient, predictReader, readPredictMarket, formatAmount, explorer, readReceipt, tokenBalances,
 }

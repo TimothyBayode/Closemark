@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict')
+const { mkdtempSync, rmSync } = require('node:fs')
+const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { test } = require('node:test')
 const { getTransactionDecoder } = require('@solana/kit')
@@ -6,54 +8,68 @@ const { AccountLayout, MintLayout, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSy
 const { Keypair, PublicKey, SystemProgram, Transaction } = require('@solana/web3.js')
 const { LiteSVM, FailedTransactionMetadata } = require('litesvm')
 const {
-  COLLATERAL, PREDICT_PROGRAM, POSITION_LEN, ONE_USDC,
+  COLLATERAL, FED_POOL, PREDICT_PROGRAM, POSITION_LEN, ONE_USDC,
   vaultAccounts, openInstruction, settleInstruction, refundInstruction, claimInstruction, decodePosition,
   calculateTwap, hashObservations,
 } = require('./lib/deadline.cjs')
+const { createDeadlineHandler } = require('../backend/deadline/http.cjs')
+const { createDeadlineService } = require('../backend/deadline/service.cjs')
+const { openQuoteStore } = require('../backend/deadline/store.cjs')
+const { createFixtureConfig } = require('../backend/deadline/test/fixture.cjs')
 
 const binary = join(__dirname, '../programs/deadline-escrow/target/deploy/closemark_deadline.so')
 const units = value => BigInt(value) * ONE_USDC
+const ata = owner => getAssociatedTokenAddressSync(COLLATERAL, owner)
+const rent = (svm, size) => svm.minimumBalanceForRentExemption(BigInt(size))
 
-function fixture({ shortBalance = 100, referenceCloses = 1_000 } = {}) {
+function fundedEscrow({ program, reference, payer, wallets, referenceCloses }) {
   const svm = new LiteSVM()
-  const program = Keypair.generate().publicKey
-  const reference = Keypair.generate().publicKey
-  const long = Keypair.generate()
-  const short = Keypair.generate()
-  const position = Keypair.generate()
-  const { authority, vault } = vaultAccounts(program, position.publicKey)
-  const longAta = getAssociatedTokenAddressSync(COLLATERAL, long.publicKey)
-  const shortAta = getAssociatedTokenAddressSync(COLLATERAL, short.publicKey)
   svm.addProgramFromFile(program.toBase58(), binary)
-  svm.airdrop(long.publicKey.toBase58(), 100_000_000n)
+  const airdrop = svm.airdrop(payer.toBase58(), 100_000_000n)
+  assert.ok(airdrop && !(airdrop instanceof FailedTransactionMetadata), String(airdrop))
 
   function put(address, owner, data) {
     svm.setAccount({ address: address.toBase58(), programAddress: owner.toBase58(), data,
-      lamports: svm.minimumBalanceForRentExemption(BigInt(data.length)), executable: false })
+      lamports: rent(svm, data.length), executable: false })
   }
 
   const mint = Buffer.alloc(MintLayout.span)
-  MintLayout.encode({ mintAuthorityOption: 0, mintAuthority: PublicKey.default, supply: units(200), decimals: 6,
+  const supply = wallets.reduce((sum, [, amount]) => sum + amount, 0n)
+  MintLayout.encode({ mintAuthorityOption: 0, mintAuthority: PublicKey.default, supply, decimals: 6,
     isInitialized: true, freezeAuthorityOption: 0, freezeAuthority: PublicKey.default }, mint)
   put(COLLATERAL, TOKEN_PROGRAM_ID, mint)
-  for (const [address, owner, balance] of [[longAta, long.publicKey, 100], [shortAta, short.publicKey, shortBalance]]) {
+  for (const [owner, amount] of wallets) {
     const data = Buffer.alloc(AccountLayout.span)
-    AccountLayout.encode({ mint: COLLATERAL, owner, amount: units(balance), delegateOption: 0, delegate: PublicKey.default,
+    AccountLayout.encode({ mint: COLLATERAL, owner, amount, delegateOption: 0, delegate: PublicKey.default,
       state: 1, isNativeOption: 0, isNative: 0n, delegatedAmount: 0n, closeAuthorityOption: 0,
       closeAuthority: PublicKey.default }, data)
-    put(address, TOKEN_PROGRAM_ID, data)
+    put(ata(owner), TOKEN_PROGRAM_ID, data)
   }
   const market = Buffer.alloc(443)
   Buffer.from([219, 190, 213, 55, 0, 227, 198, 154]).copy(market)
   COLLATERAL.toBuffer().copy(market, 48)
   market.writeBigInt64LE(BigInt(referenceCloses), 184)
   put(reference, PREDICT_PROGRAM, market)
+  return svm
+}
 
-  function setTime(time) {
-    const clock = svm.getClock()
-    clock.unixTimestamp = BigInt(time)
-    svm.setClock(clock)
-  }
+function setTime(svm, time) {
+  const clock = svm.getClock()
+  clock.unixTimestamp = BigInt(time)
+  svm.setClock(clock)
+}
+
+function fixture({ shortBalance = 100, referenceCloses = 1_000 } = {}) {
+  const program = Keypair.generate().publicKey
+  const reference = Keypair.generate().publicKey
+  const long = Keypair.generate()
+  const short = Keypair.generate()
+  const position = Keypair.generate()
+  const { authority, vault } = vaultAccounts(program, position.publicKey)
+  const longAta = ata(long.publicKey)
+  const shortAta = ata(short.publicKey)
+  const svm = fundedEscrow({ program, reference, payer: long.publicKey, referenceCloses,
+    wallets: [[long.publicKey, units(100)], [short.publicKey, units(shortBalance)]] })
 
   function send(instructions, extraSigners, errorCode) {
     svm.expireBlockhash()
@@ -71,7 +87,7 @@ function fixture({ shortBalance = 100, referenceCloses = 1_000 } = {}) {
     quantity: 100n, entry: 600_000n, cutoff: 110, start: 120, end: 130, refundAfter: 150 }
   const initialize = [
     SystemProgram.createAccount({ fromPubkey: long.publicKey, newAccountPubkey: position.publicKey, programId: program,
-      lamports: Number(svm.minimumBalanceForRentExemption(BigInt(POSITION_LEN))), space: POSITION_LEN }),
+      lamports: Number(rent(svm, POSITION_LEN)), space: POSITION_LEN }),
     createAssociatedTokenAccountIdempotentInstruction(long.publicKey, vault, authority, COLLATERAL),
     openInstruction(program, position.publicKey, terms),
   ]
@@ -80,7 +96,7 @@ function fixture({ shortBalance = 100, referenceCloses = 1_000 } = {}) {
   const balances = () => [balance(longAta), balance(shortAta), balance(vault)]
   const hash = hashObservations({ test: 'settlement window' })
   return {
-    setTime, balances, state,
+    setTime: time => setTime(svm, time), balances, state,
     open: error => send(initialize, [position, short], error),
     walletBalances: () => [balance(longAta), balance(shortAta)],
     mark: (error, signer = long, price = 520_000n) => send(
@@ -156,4 +172,161 @@ test('TWAP weights intervals and rejects gaps, thin pools and single observation
   assert.throws(() => calculateTwap(marks, 120, 191), /cover/)
   assert.throws(() => calculateTwap([marks[0]], 120, 140), /At least two/)
   assert.throws(() => calculateTwap([marks[0], { ...marks[1], minReserve: 1 }], 120, 150), /liquidity/)
+})
+
+test('backend quotes open a long and a short in the compiled escrow; retry after restart never deposits twice', async t => {
+  const maker = Keypair.generate()
+  const trader = Keypair.generate()
+  const resolver = Keypair.generate().publicKey
+  const time = 1_800_000_000
+  const config = createFixtureConfig({ maker: maker.publicKey, resolver, time })
+  const program = new PublicKey(config.escrowProgram)
+  const referenceCloses = config.schedule.end + 600
+  const svm = fundedEscrow({ program, reference: FED_POOL, payer: maker.publicKey, referenceCloses,
+    wallets: [[maker.publicKey, units(100)], [trader.publicKey, units(100)]] })
+  svm.expireBlockhash()
+  setTime(svm, time)
+  const now = () => Number(svm.getClock().unixTimestamp)
+  const slot = () => Number(svm.getClock().slot)
+  const decoder = getTransactionDecoder()
+  const attempts = []
+  const openedPositions = new Set()
+  let loseResponse = false
+
+  function tokenAccount(address) {
+    const account = svm.getAccount(String(address))
+    assert.ok(account.exists && account.programAddress === String(TOKEN_PROGRAM_ID), `Missing SPL token account ${address}`)
+    return AccountLayout.decode(Buffer.from(account.data))
+  }
+  const collateral = wallet => wallet ? tokenAccount(ata(wallet)).amount : 0n
+  const lamports = wallet => svm.getBalance(String(wallet)) ?? 0n
+  const snapshot = vault => ({ trader: collateral(trader.publicKey), maker: collateral(maker.publicKey),
+    vault: vault ? tokenAccount(vault).amount : 0n, traderSol: lamports(trader.publicKey), makerSol: lamports(maker.publicKey) })
+
+  const chain = {
+    kind: 'fixture',
+    readMarket: async pool => {
+      assert.ok(pool.equals(FED_POOL))
+      return { open: true, time: now(), end: referenceCloses, yesPriceBaseUnits: 590_000n, minReserveBaseUnits: units(10) }
+    },
+    readFunding: async ({ maker: wallet, trader: counterparty, minContextSlot }) => {
+      assert.ok(wallet.equals(maker.publicKey) && slot() >= minContextSlot)
+      return { makerCollateral: collateral(wallet), traderCollateral: collateral(counterparty), makerLamports: lamports(wallet) }
+    },
+    getRent: async () => ({ positionRent: rent(svm, POSITION_LEN), vaultRent: rent(svm, AccountLayout.span) }),
+    getLatestBlockhash: async () => ({ blockhash: svm.latestBlockhash(), lastValidBlockHeight: 150 }),
+    isBlockhashValid: async hash => hash === svm.latestBlockhash(),
+    getFee: async message => BigInt(message.header.numRequiredSignatures) * 5_000n,
+    send: async bytes => {
+      // Execute the backend's signed wire bytes, not a rebuilt test transaction.
+      attempts.push({ signedBase64: bytes.toString('base64'), result: svm.sendTransaction(decoder.decode(bytes)) })
+      if (loseResponse) throw new Error('Lost response after local execution')
+    },
+    inspectFill: async ({ signature, positionAddress }) => {
+      if (loseResponse) throw new Error('Local status read unavailable')
+      const result = svm.getTransaction(signature)
+      const account = svm.getAccount(positionAddress)
+      return {
+        signatureStatus: !result ? 'missing' : result instanceof FailedTransactionMetadata ? 'failed' : 'confirmed',
+        position: account.exists ? { owner: new PublicKey(account.programAddress), data: Buffer.from(account.data) } : null,
+        blockhashExpired: false, contextSlot: slot(),
+      }
+    },
+  }
+
+  const directory = mkdtempSync(join(tmpdir(), 'closemark-svm-quotes-'))
+  const file = join(directory, 'quotes.sqlite')
+  let store, handler
+  function startService() {
+    store = openQuoteStore(file)
+    handler = createDeadlineHandler(createDeadlineService({ config, maker, chain, store, now }))
+  }
+  t.after(() => {
+    store?.close()
+    rmSync(directory, { recursive: true, force: true })
+  })
+  startService()
+
+  async function post(path, body) {
+    const response = await handler(new Request(`http://offline.test/api/v1/deadline${path}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }))
+    return { status: response.status, body: await response.json() }
+  }
+
+  for (const [side, entry, traderDebit, makerDebit] of [
+    ['long', 600_000n, 6_000_000n, 4_000_000n],
+    ['short', 580_000n, 4_200_000n, 5_800_000n],
+  ]) {
+    const { status, body: quote } = await post('/quotes', {
+      seriesId: config.seriesId, trader: String(trader.publicKey), side, quantity: '10',
+    })
+    assert.equal(status, 201, JSON.stringify(quote))
+    assert.equal(quote.entryYesPriceBaseUnits, String(entry))
+    assert.equal(quote.traderCollateralBaseUnits, String(traderDebit))
+    assert.equal(quote.makerCollateralBaseUnits, String(makerDebit))
+    const positionAddress = new PublicKey(quote.positionAddress)
+    const { authority, vault } = vaultAccounts(program, positionAddress)
+    assert.equal(svm.getAccount(quote.positionAddress).exists, false)
+    assert.equal(svm.getAccount(String(vault)).exists, false)
+
+    const approval = Transaction.from(Buffer.from(quote.transactionBase64, 'base64'))
+    assert.ok(approval.feePayer.equals(maker.publicKey))
+    assert.equal(approval.signatures.length, 3)
+    assert.ok(approval.signatures.every(item => item.signature === null))
+    approval.partialSign(trader)
+    assert.deepEqual(approval.signatures.filter(item => item.signature).map(item => String(item.publicKey)), [String(trader.publicKey)])
+    const signed = { signedTransactionBase64: approval.serialize({ requireAllSignatures: false }).toString('base64') }
+    const fillPath = `/quotes/${quote.quoteId}/fill`
+    const before = snapshot()
+    const expectedAttempts = attempts.length + 1
+
+    loseResponse = side === 'short'
+    const initial = await post(fillPath, signed)
+    assert.equal(attempts.length, expectedAttempts, JSON.stringify(initial.body))
+    const { result, signedBase64 } = attempts.at(-1)
+    assert.ok(!(result instanceof FailedTransactionMetadata), String(result))
+    assert.equal(signedBase64, store.get(quote.quoteId).signedBase64)
+    assert.equal(initial.status, loseResponse ? 202 : 200, JSON.stringify(initial.body))
+    assert.equal(initial.body.status, loseResponse ? 'pending' : 'confirmed')
+    assert.equal(initial.body.positionAddress, quote.positionAddress)
+    assert.ok(svm.getTransaction(initial.body.transactionSignature), 'The fill signature must match the LiteSVM receipt')
+
+    const account = svm.getAccount(quote.positionAddress)
+    assert.ok(account.exists && account.programAddress === String(program))
+    const position = decodePosition(Buffer.from(account.data))
+    assert.equal(position.status, 'open')
+    assert.ok(position[side].equals(trader.publicKey))
+    assert.ok(position[side === 'long' ? 'short' : 'long'].equals(maker.publicKey))
+    assert.ok(position.resolver.equals(resolver) && position.reference.equals(FED_POOL) && position.vault.equals(vault))
+    assert.equal(position.quantity, 10n)
+    assert.equal(position.entry, entry)
+    const { cutoff, start, end, refundAfter } = position
+    assert.deepEqual({ cutoff, start, end, refundAfter }, config.schedule)
+    const escrow = tokenAccount(vault)
+    assert.ok(escrow.owner.equals(authority) && escrow.mint.equals(COLLATERAL))
+    const landed = snapshot(vault)
+    assert.equal(landed.trader, before.trader - traderDebit)
+    assert.equal(landed.maker, before.maker - makerDebit)
+    assert.equal(landed.vault, units(10))
+    assert.equal(landed.traderSol, before.traderSol)
+    assert.ok(before.makerSol - landed.makerSol > account.lamports + svm.getAccount(String(vault)).lamports)
+
+    if (loseResponse) {
+      store.close()
+      store = null
+      startService()
+      assert.equal(store.get(quote.quoteId).status, 'pending')
+      loseResponse = false
+    }
+    const retry = await post(fillPath, signed)
+    assert.equal(retry.status, 200, JSON.stringify(retry.body))
+    assert.equal(retry.body.status, 'confirmed')
+    assert.equal(retry.body.transactionSignature, initial.body.transactionSignature)
+    assert.equal(retry.body.positionAddress, quote.positionAddress)
+    assert.equal(attempts.length, expectedAttempts)
+    assert.deepEqual(snapshot(vault), landed)
+    openedPositions.add(quote.positionAddress)
+    assert.deepEqual(new Set(svm.getProgramAccounts(String(program)).map(item => item.address)), openedPositions)
+  }
 })
