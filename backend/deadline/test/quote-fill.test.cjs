@@ -68,7 +68,7 @@ test('the checked-in draft exposes zero size and cannot issue quotes', async () 
   assert.equal(body.schedule, null)
   assert.deepEqual(body.availableContracts, { long: '0', short: '0' })
   await rejected(call('/quotes', { seriesId: draft.seriesId }), 409, 'SERIES_NOT_OPEN')
-  assert.throws(() => createDeadlineService({ config: { ...draft, status: 'approved' } }), /Only offline fixtures/)
+  assert.throws(() => createDeadlineService({ config: { ...draft, status: 'approved' } }), /Expected a draft, fixture or live series/)
 })
 
 test('a wallet signs once to open a long and a short with exact simulated deposits', async t => {

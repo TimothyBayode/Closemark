@@ -12,8 +12,8 @@ function readCandidate(source) {
     throw new TermsError('Expected the Fed devnet series with the pinned reference and mUSDC mint')
   }
   const { config } = terms
-  if (config.status !== 'draft' || config.seriesId !== draft.seriesId || config.escrowProgram !== draft.escrowProgram) {
-    throw new TermsError('Keep the series ID, escrow program and draft status from the checked-in Fed config')
+  if ((config.status !== 'draft' && config.status !== 'live') || config.seriesId !== draft.seriesId || config.escrowProgram !== draft.escrowProgram) {
+    throw new TermsError('Keep the series ID, escrow program and draft or live status from the checked-in Fed config')
   }
   return terms
 }

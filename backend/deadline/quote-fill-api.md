@@ -1,14 +1,14 @@
 # Fed deadline future: devnet quote/fill API draft
 
-For review with Timothy. The request handler supports an offline fill fixture and a read-only devnet draft preview. It is not deployed or wired to the frontend. PREDICT supplies the YES reference price; the Closemark escrow locks separate mUSDC from the trader and maker.
+For review with Timothy. The request handler supports an offline fill fixture, a read-only devnet preview, and a live devnet series when the terms are `status: "live"` and a funded maker key is mounted. PREDICT supplies the YES reference price; the Closemark escrow locks separate mUSDC from the trader and maker.
 
 ## Series terms to approve
 
 The [draft config](fed-series.devnet.draft.json) pins the Fed pool, deployed escrow and devnet mUSDC mint. Proposed defaults: five-minute observation, 90-second refund grace, 30-second quotes, at most 10 contracts per quote and 10 mUSDC in total outstanding maker reservations. The maker takes the other side and pays transaction fees and rent.
 
-- Set `cutoff < start < end < refundAfter` in Unix seconds (UTC), with `end - start = 300` and `refundAfter - end = 90` if the proposed durations are accepted. The Dec. 4 UI preview is not an executable schedule.
+- Set `cutoff < start < end < refundAfter` in Unix seconds (UTC), with `end - start = 300` and `refundAfter - end = 90` if the proposed durations are accepted. [The live Fed terms](fed-series.devnet.live.json) proposes a Dec. 7, 2026 window; the draft keeps no schedule and the page never treats either as executable until the preflight passes and the service is mounted.
 - Confirm funded maker and independent resolver public addresses, plus the maker pricing policy and funded limits. The resolver must not be the maker or trader. Keep keys and RPC secrets server-side and outside the repo.
-- A draft or incomplete config cannot issue quotes. Before opening a series, verify the RPC's devnet genesis, the program and mint, and that the PREDICT pool is open and ends **after** `end`. Use a fresh, confirmed sample and the time-adjusted reserves and fees to inform the maker quote; do not present the reference mark as an executable price.
+- A draft or incomplete config cannot issue quotes. A live series quotes only after the preflight passes and a funded maker key is mounted; it prices each side from the confirmed reference mark plus `makerBufferBaseUnits`, so no checked-in price goes stale. Before opening a series, verify the RPC's devnet genesis, the program and mint, and that the PREDICT pool is open and ends **after** `end`; do not present the reference mark as an executable price.
 
 ## HTTP interface
 
@@ -81,7 +81,7 @@ npm run deadline:devnet:check
 
 The check uses `CLOSEMARK_DEVNET_RPC_URL` or the public Solana devnet endpoint. It verifies the devnet genesis hash, the deployed programs and mUSDC mint, reads the pinned Fed pool's confirmed reference mark and close time, and lists blockers in `readiness.blockers`. It doesn't load a wallet, enable quotes, or broadcast. A draft series can show a fresh reference mark, but still reports zero available contracts.
 
-To check proposed terms, copy [the draft config](fed-series.devnet.draft.json) to a local `candidate.json` and keep the series ID, cluster, programs, reference pool, collateral and `status: "draft"` unchanged. Fill in the schedule in UTC Unix seconds, `execution.maker` and `resolver` with distinct public wallet addresses, and `execution.pricingPolicy`. Never pass keypair files or RPC secrets as candidate terms.
+To check proposed terms, copy [the draft config](fed-series.devnet.draft.json) to a local `candidate.json` and keep the series ID, cluster, programs, reference pool, collateral and a `status` of `"draft"` or `"live"` unchanged. Fill in the schedule in UTC Unix seconds, `execution.maker` and `resolver` with distinct public wallet addresses, and `execution.pricingPolicy`. Never pass keypair files or RPC secrets as candidate terms. [The live Fed terms](fed-series.devnet.live.json) is a complete candidate for the Dec. 7 window.
 
 ```sh
 npm run deadline:devnet:check -- --terms /path/to/candidate.json
@@ -95,14 +95,14 @@ The proposed `execution.pricingPolicy` schema is:
 | `makerBufferBaseUnits` | Decimal string from `"0"` to `"499999"`, in six-decimal mUSDC base units per contract |
 | `maxReferenceAgeSeconds` | Positive integer number of seconds |
 
-The schema is for validation only; it doesn't implement or approve how PREDICT fees and size affect the maker's entry price. The preflight requires more than one quote TTL before cutoff, an open and liquid sample within the selected age limit, and a pool close strictly after the observation ends. The maker's spendable mUSDC must cover the full reservation cap; its SOL must cover rent and the RPC fee estimate for one unsigned three-signer open. This is a snapshot, not a reservation or proof of wallet control.
+The live service applies this policy directly: `longEntryYesPriceBaseUnits = clamp(mark + buffer)` and `shortEntryYesPriceBaseUnits = clamp(mark - buffer)`, so the taker pays the buffer on either side and the maker's escrow moves the other way. The preflight requires more than one quote TTL before cutoff, an open and liquid sample within the selected age limit, and a pool close strictly after the observation ends. The maker's spendable mUSDC must cover the full reservation cap; its SOL must cover rent and the RPC fee estimate for one unsigned three-signer open. This is a snapshot, not a reservation or proof of wallet control.
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | The default report ran successfully, or a candidate returned `checks-passed`. The series remains a draft and `quotesEnabled` stays `false`. |
+| `0` | The default report ran successfully, or a candidate returned `checks-passed`. `quotesEnabled` reports the candidate's own `status`; the default report stays a draft and `false`. |
 | `2` | With `--terms`, the candidate returned `blocked`. Review `readiness.blockers` for missing or invalid terms, reference constraints, or low funding. |
 | `1` | Invalid invocation or terms file, or a check could not be completed (for example, an RPC read or fee estimate failed). |
 
 The [read-only adapter](devnet-chain.cjs) also reads funding, rent, fees, and fill status. It checks signature history again after finalized blockhash expiry and requires absence of the position at that finalized slot before reporting expiry. A read error is not proof of failure. Funding reads honor the last reconciled slot before reservations can be reused.
 
-Before accepting live fills, approve the schedule, funded maker, independent resolver and pricing policy. Submission wiring and public ingress protections are still pending.
+The live mount exists ([`server/deadline-service.mjs`](../../server/deadline-service.mjs) and `npm run deadline:serve`), but accepting real fills still requires an approved schedule, a funded maker, an independent resolver and a passing preflight. Public ingress protections and the positions/claim routes are still pending.

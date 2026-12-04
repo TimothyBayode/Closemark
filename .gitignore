@@ -15,3 +15,9 @@ dist/
 *.tsbuildinfo
 programs/*/target/
 .DS_Store
+
+# Local devnet keypairs and the quote store
+.keys/
+
+# Local market sample history
+.data/

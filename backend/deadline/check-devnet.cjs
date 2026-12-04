@@ -22,7 +22,8 @@ async function runCheck({ args = process.argv.slice(2), createReader = createDev
   const market = await chain.readMarket()
   const readiness = await checkReadiness({ terms, chain, market })
   write(JSON.stringify({
-    seriesId: config.seriesId, state: 'draft', cluster: config.cluster, quotesEnabled: false,
+    seriesId: config.seriesId, state: config.status, cluster: config.cluster,
+    quotesEnabled: config.status === 'live',
     identitySlot: chain.identitySlot,
     escrowProgram: config.escrowProgram, predictProgram: config.reference.program,
     collateralMint: config.collateral.mint, collateralDecimals: config.collateral.decimals,

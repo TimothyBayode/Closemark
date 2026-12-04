@@ -8,6 +8,7 @@ const { buildOpen, verifiedTraderTransaction, signFill, matchesPosition } = requ
 const min = (a, b) => a < b ? a : b
 const remaining = (amount, used) => amount > used ? amount - used : 0n
 const isAmount = value => typeof value === 'bigint' && value >= 0n
+const clampEntry = value => value < 1n ? 1n : value > ONE_USDC - 1n ? ONE_USDC - 1n : value
 const PREVIEW_MAX_REFERENCE_AGE_SECONDS = 40
 const PENDING_CHECK_BATCH = 4
 const PENDING_CHECK_INTERVAL_SECONDS = 5
@@ -29,12 +30,13 @@ function fillView({ quote, status, transactionSignature, error }) {
 }
 
 function createDeadlineService({ config: source, maker, chain, store, now = () => Math.floor(Date.now() / 1000) }) {
-  const { config, program, reference, resolver, maxQuantity, reservationCap, minReserve, prices, maxReferenceAge } = loadSeries(source, maker)
-  const fixture = config.status === 'fixture'
+  const { config, program, reference, resolver, fixture, maxQuantity, reservationCap, minReserve, prices, buffer, maxReferenceAge } = loadSeries(source, maker)
+  const live = config.status === 'live'
   if (fixture && (chain?.kind !== 'fixture' || !store)) throw new TypeError('Expected an offline chain fixture and a quote store')
+  if (live && (chain?.kind !== 'devnet' || !store)) throw new TypeError('A live series needs a writable devnet connection and a quote store')
   const { schedule, seriesId } = config
-  const makerAddress = fixture ? maker.publicKey.toBase58() : null
-  const entryOpen = at => fixture && at < schedule.cutoff - 1
+  const makerAddress = fixture || live ? maker.publicKey.toBase58() : null
+  const entryOpen = at => (fixture || live) && at < schedule.cutoff - 1
   const referenceFresh = (time, at, maxAge = maxReferenceAge) => isSecond(time) && time <= at && at - time <= maxAge
 
   // Run admission, signing and reconciliation in order inside the single local
@@ -121,6 +123,15 @@ function createDeadlineService({ config: source, maker, chain, store, now = () =
     return side === 'long' ? { trader: long, maker: short } : { trader: short, maker: long }
   }
 
+  // The maker always takes the other side. A live quote charges the taker the
+  // confirmed mark plus the agreed buffer, so the maker never fills at a price
+  // that ignores the reference move between sampling and signing.
+  function entryFor(side, market) {
+    if (fixture) return prices[side]
+    const referencePrice = market.yesPriceBaseUnits
+    return clampEntry(side === 'long' ? referencePrice + buffer : referencePrice - buffer)
+  }
+
   function requireFunds(funds, traderDeposit, reservedCollateral, reservedLamports) {
     if (funds.traderCollateral < traderDeposit) {
       throw new DeadlineError(409, 'TRADER_UNFUNDED', 'The trader needs more devnet mUSDC in their associated token account')
@@ -133,10 +144,10 @@ function createDeadlineService({ config: source, maker, chain, store, now = () =
   async function getSeries(id) {
     requireSeries(id)
     const view = {
-      seriesId, cluster: config.cluster, state: fixture ? 'closed' : 'draft',
+      seriesId, cluster: config.cluster, state: config.status === 'draft' ? 'draft' : 'closed',
       escrowProgram: program.toBase58(), referencePool: reference.toBase58(),
       collateralMint: config.collateral.mint, collateralDecimals: config.collateral.decimals,
-      schedule: fixture ? { ...schedule } : null, resolver: resolver?.toBase58() ?? null,
+      schedule: fixture || live ? { ...schedule } : null, resolver: resolver?.toBase58() ?? null,
       maker: makerAddress, feePayer: makerAddress, referenceYesPriceBaseUnits: null, referenceObservedAt: null,
       availableContracts: { long: '0', short: '0' },
     }
@@ -168,7 +179,7 @@ function createDeadlineService({ config: source, maker, chain, store, now = () =
       const capacity = remaining(min(reservationCap, funds.makerCollateral), book.collateral)
       if (remaining(funds.makerLamports, book.lamports) > positionRent + vaultRent) {
         for (const side of ['long', 'short']) {
-          view.availableContracts[side] = String(min(maxQuantity, capacity / deposits(side, 1n, prices[side]).maker))
+          view.availableContracts[side] = String(min(maxQuantity, capacity / deposits(side, 1n, entryFor(side, market)).maker))
         }
       }
     } catch (error) {
@@ -191,12 +202,12 @@ function createDeadlineService({ config: source, maker, chain, store, now = () =
     if (!entryOpen(now())) throw seriesClosed()
     if (book.traders.has(traderAddress)) throw new DeadlineError(429, 'RATE_LIMITED', 'A quote or fill is already active for this trader')
 
-    const entry = prices[side]
-    const costs = deposits(side, quantity, entry)
     const [market, funds, latest, { positionRent, vaultRent }] = await Promise.all([
       marketSample(), funding(trader, book), readChain(() => chain.getLatestBlockhash()), rent(),
     ])
     if (!address(latest?.blockhash) || !isSecond(latest.lastValidBlockHeight)) throw rpcUnavailable()
+    const entry = entryFor(side, market)
+    const costs = deposits(side, quantity, entry)
     const built = buildOpen({ program, maker: maker.publicKey, trader, resolver, reference, side, quantity, entry, schedule, latest, positionRent })
     const fee = await readChain(() => chain.getFee(built.message))
     if (!isAmount(fee)) throw rpcUnavailable()
@@ -257,7 +268,7 @@ function createDeadlineService({ config: source, maker, chain, store, now = () =
   }
 
   async function fill(quoteId, { signedTransactionBase64 }) {
-    if (!fixture) throw seriesClosed()
+    if (!fixture && !live) throw seriesClosed()
     const record = store.get(quoteId)
     if (!record) throw new DeadlineError(404, 'QUOTE_NOT_FOUND', 'Unknown quote')
     const tx = verifiedTraderTransaction(record, signedTransactionBase64)
@@ -286,7 +297,7 @@ function createDeadlineService({ config: source, maker, chain, store, now = () =
   }
 
   async function getFill(quoteId) {
-    const record = fixture && store.get(quoteId)
+    const record = (fixture || live) && store.get(quoteId)
     if (!record || record.status === 'quoted') throw new DeadlineError(404, 'FILL_NOT_FOUND', 'No submission for this quote')
     return fillView(record.status === 'pending' ? (await reconcile(record)).record : record)
   }

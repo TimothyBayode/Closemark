@@ -46,29 +46,44 @@ function loadSeriesIdentity(source) {
 function loadSeries(source, maker) {
   const { config, program, reference } = loadSeriesIdentity(source)
   if (config.status === 'draft') return { config, program, reference }
-  if (config.status !== 'fixture') throw new TypeError('Only offline fixtures may issue quotes')
+  if (config.status !== 'fixture' && config.status !== 'live') {
+    throw new TypeError('Expected a draft, fixture or live series')
+  }
+  const fixture = config.status === 'fixture'
 
   const { execution, schedule, settlement } = config
   const resolver = address(config.resolver)
   if (!maker || execution?.maker !== maker.publicKey.toBase58() || execution.feePayerRole !== 'maker'
       || !resolver || !PublicKey.isOnCurve(resolver.toBytes()) || resolver.equals(maker.publicKey)) {
-    throw new TypeError('Expected a fixture maker and a distinct resolver')
+    throw new TypeError('Expected a maker wallet and a distinct resolver')
   }
   config.schedule = seriesSchedule(schedule, settlement)
-  if (!config.schedule) throw new TypeError('Expected complete fixture series timestamps in Unix seconds')
+  if (!config.schedule) throw new TypeError('Expected complete series timestamps in Unix seconds')
   const maxQuantity = uint(execution.maxContractsPerQuote, MAX_QUANTITY)
   const reservationCap = uint(execution.maxReservedMakerCollateralBaseUnits)
   const minReserve = uint(settlement.minReserveBaseUnits)
   const policy = execution.pricingPolicy
-  const long = uint(policy?.longEntryYesPriceBaseUnits, ONE_USDC - 1n)
-  const short = uint(policy?.shortEntryYesPriceBaseUnits, ONE_USDC - 1n)
   if (!maxQuantity || !reservationCap || !minReserve || !isSecond(execution.quoteTtlSeconds)
-      || policy?.kind !== 'fixture-fixed' || !long || !short || long < short
-      || !isSecond(policy.maxReferenceAgeSeconds)) {
-    throw new TypeError('Expected positive fixture quote limits and an explicit fixture pricing policy')
+      || !isSecond(policy?.maxReferenceAgeSeconds)) {
+    throw new TypeError('Expected positive quote limits and a reference freshness limit')
   }
-  return { config, program, reference, resolver, maxQuantity, reservationCap, minReserve,
-    prices: { long, short }, maxReferenceAge: policy.maxReferenceAgeSeconds }
+  if (fixture) {
+    const long = uint(policy?.longEntryYesPriceBaseUnits, ONE_USDC - 1n)
+    const short = uint(policy?.shortEntryYesPriceBaseUnits, ONE_USDC - 1n)
+    if (policy?.kind !== 'fixture-fixed' || !long || !short || long < short) {
+      throw new TypeError('Expected an explicit fixture pricing policy')
+    }
+    return { config, program, reference, resolver, fixture, maxQuantity, reservationCap, minReserve,
+      prices: { long, short }, maxReferenceAge: policy.maxReferenceAgeSeconds }
+  }
+  // A live series prices every quote from the confirmed reference mark plus a
+  // fixed maker buffer, so no checked-in number can go stale.
+  const buffer = uint(policy?.makerBufferBaseUnits, (ONE_USDC - 1n) / 2n)
+  if (policy?.kind !== 'predict-fee-aware' || buffer === null) {
+    throw new TypeError('Expected the fee-aware live pricing policy')
+  }
+  return { config, program, reference, resolver, fixture, maxQuantity, reservationCap, minReserve,
+    buffer, maxReferenceAge: policy.maxReferenceAgeSeconds }
 }
 
 module.exports = { address, uint, isSecond, MAX_QUANTITY, seriesSchedule, loadSeriesIdentity, loadSeries }

@@ -38,7 +38,7 @@ function spendableCollateral(ata, info, wallet) {
   return account.isInitialized && !account.isFrozen ? account.amount : 0n
 }
 
-async function createDevnetReader({ config: source, connection = defaultConnection() }) {
+async function createDevnetReader({ config: source, connection = defaultConnection(), signer = null }) {
   const { config, program, reference } = loadSeriesIdentity(source)
   await assertDevnet(connection)
   const { context, value } = await connection.getMultipleAccountsInfoAndContext([program, PREDICT_PROGRAM, COLLATERAL], { commitment: COMMITMENT })
@@ -147,9 +147,18 @@ async function createDevnetReader({ config: source, connection = defaultConnecti
     return { signatureStatus: 'missing', ...observed, blockhashExpired: expiredAtSlot !== null && observed.position === null }
   }
 
-  // No signer is loaded, and the port deliberately cannot broadcast.
-  return Object.freeze({ kind: 'devnet-readonly', identitySlot, readMarket, readFunding, getRent, getLatestBlockhash,
-    isBlockhashValid, getFee, inspectFill })
+  // Broadcasting requires an explicit signer. Without one this port is
+  // read-only, which is what the preflight and the draft preview use.
+  async function send(bytes) {
+    if (!signer) throw new DevnetReadError('This connection cannot broadcast')
+    if (!Buffer.isBuffer(bytes) || bytes.length === 0 || bytes.length > 1232) throw new DevnetReadError('Expected legacy transaction bytes')
+    await connection.sendRawTransaction(bytes, { skipPreflight: false, preflightCommitment: COMMITMENT, maxRetries: 3 })
+  }
+
+  const port = { kind: signer ? 'devnet' : 'devnet-readonly', identitySlot, readMarket, readFunding, getRent, getLatestBlockhash,
+    isBlockhashValid, getFee, inspectFill }
+  if (signer) port.send = send
+  return Object.freeze(port)
 }
 
 module.exports = { createDevnetReader, DevnetReadError }

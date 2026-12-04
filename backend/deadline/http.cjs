@@ -1,8 +1,6 @@
 const { DeadlineError } = require('./errors.cjs')
 
 const MAX_BODY_BYTES = 4096
-const headers = { 'cache-control': 'no-store' }
-const json = (value, status = 200) => Response.json(value, { status, headers })
 
 async function readJson(request) {
   try {
@@ -27,10 +25,28 @@ async function readJson(request) {
   }
 }
 
-function createDeadlineHandler(service) {
+/**
+ * `allowOrigin` is set when the browser loads the app from a different origin
+ * than the service (for example a tunnel in front of the standalone server).
+ * Same-origin mounts leave it null.
+ */
+function createDeadlineHandler(service, { allowOrigin = null } = {}) {
+  const headers = allowOrigin
+    ? {
+      'cache-control': 'no-store',
+      'access-control-allow-origin': allowOrigin,
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-allow-headers': 'content-type',
+      'access-control-max-age': '600',
+      vary: 'origin',
+    }
+    : { 'cache-control': 'no-store' }
+  const json = (value, status = 200) => Response.json(value, { status, headers })
+
   return async request => {
     const path = new URL(request.url).pathname
     const { method } = request
+    if (method === 'OPTIONS') return new Response(null, { status: 204, headers })
     const series = /^\/api\/v1\/deadline\/series\/([a-z0-9-]+)$/.exec(path)
     const fill = /^\/api\/v1\/deadline\/quotes\/([a-z0-9-]+)\/fill$/.exec(path)
     try {

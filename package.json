@@ -12,7 +12,9 @@
     "deadline:devnet": "node scripts/deadline-devnet.cjs",
     "deadline:devnet:check": "node backend/deadline/check-devnet.cjs",
     "test:deadline": "node --test scripts/deadline.test.cjs",
-    "test:deadline:backend": "node --test backend/deadline/test/*.test.cjs"
+    "test:deadline:backend": "node --test backend/deadline/test/*.test.cjs",
+    "test:market-history": "node --test server/market-history.test.mjs",
+    "deadline:serve": "node backend/deadline/serve.cjs"
   },
   "dependencies": {
     "@anchor-lang/core": "1.0.1",

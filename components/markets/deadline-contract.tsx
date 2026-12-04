@@ -105,7 +105,7 @@ export function DeadlineContract({ referencePrice, preselectedSide }: { referenc
             <p className="mb-2 flex items-center gap-2 text-[11px] font-semibold tracking-wide text-primary uppercase">
               <Clock3 className="size-4" /> Deadline futures
             </p>
-            <h2 id="deadline-title" className="text-xl font-semibold tracking-tight">Trade the move around the jobs report</h2>
+            <h2 id="deadline-title" className="text-xl font-semibold tracking-tight">Trade the Fed odds to a deadline</h2>
             <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">
               A separate, fully collateralised contract on the average YES price during the scheduled observation window. Long
               gains when the mark rises, short when it falls.
