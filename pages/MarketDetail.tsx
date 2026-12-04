@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowUpRight, Landmark, RefreshCw, TrendingUp } from 'lucide-react'
 import { PageHeader, PageLayout } from '@/components/layout/page-layout'
 import { DeadlineContract } from '@/components/markets/deadline-contract'
@@ -34,9 +34,12 @@ export default function MarketDetailPage() {
 function MarketDetail({ listing }: { listing: MarketListing }) {
   const addresses = useMemo(() => [listing.address], [listing.address])
   const { markets, error, loading, refresh } = usePredictMarkets(addresses)
+  const [params] = useSearchParams()
   const market = markets.get(listing.address) ?? null
   const isFedMarket = listing.slug === FED_MARKET_SLUG
   const Icon = isFedMarket ? Landmark : TrendingUp
+  const sideParam = params.get('side')
+  const preselectedSide = sideParam === 'long' || sideParam === 'short' ? sideParam : null
 
   useEffect(() => {
     const title = document.title
@@ -49,8 +52,7 @@ function MarketDetail({ listing }: { listing: MarketListing }) {
 
   return (
     <PageLayout>
-      <PageHeader
-        actions={<span className="hidden rounded-full border border-primary/25 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary whitespace-nowrap 2xl:inline">Solana devnet</span>} />
+      <PageHeader />
       <div className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -95,7 +97,7 @@ function MarketDetail({ listing }: { listing: MarketListing }) {
         <SpotTradeTicket market={error ? null : market} refreshMarket={refresh} />
         {isFedMarket && (
           <>
-            <DeadlineContract referencePrice={error || market?.status !== 'open' ? null : market.yesPrice} />
+            <DeadlineContract referencePrice={error || market?.status !== 'open' ? null : market.yesPrice} preselectedSide={preselectedSide} />
             <section aria-labelledby="market-key-dates" className="space-y-3 rounded-xl border bg-surface/40 p-5 text-sm">
               <h2 id="market-key-dates" className="font-semibold">Key dates</h2>
               <a href="https://www.bls.gov/schedule/news_release/empsit.htm" target="_blank" rel="noreferrer" className="flex items-center justify-between gap-3 text-xs text-muted-foreground hover:text-foreground">

@@ -1,0 +1,175 @@
+import { TOKEN_SCALE } from '@/lib/predict-market'
+
+/**
+ * Typed client for the deadline future quote/fill API agreed in
+ * backend/deadline/quote-fill-api.md. Amounts stay as integer base-unit
+ * strings across this boundary; only display code turns them into decimals.
+ */
+
+export type Address = string
+export type UInt = string
+export type UnixSeconds = number
+export type Side = 'long' | 'short'
+
+export interface Schedule {
+  cutoff: UnixSeconds
+  start: UnixSeconds
+  end: UnixSeconds
+  refundAfter: UnixSeconds
+}
+
+export type SeriesState = 'draft' | 'open' | 'closed' | 'unavailable'
+
+export interface Series {
+  seriesId: string
+  cluster: 'devnet'
+  state: SeriesState
+  escrowProgram: Address
+  referencePool: Address
+  collateralMint: Address
+  collateralDecimals: number
+  schedule: Schedule | null
+  resolver: Address | null
+  maker: Address | null
+  feePayer: Address | null
+  referenceYesPriceBaseUnits: UInt | null
+  referenceObservedAt: UnixSeconds | null
+  availableContracts: Record<Side, UInt>
+}
+
+export interface Quote {
+  quoteId: string
+  seriesId: string
+  trader: Address
+  side: Side
+  quantity: UInt
+  referenceYesPriceBaseUnits: UInt
+  entryYesPriceBaseUnits: UInt
+  traderCollateralBaseUnits: UInt
+  makerCollateralBaseUnits: UInt
+  expiresAt: UnixSeconds
+  lastValidBlockHeight: number
+  positionAddress: Address
+  transactionBase64: string
+}
+
+export interface Fill {
+  quoteId: string
+  positionAddress: Address
+  status: 'pending' | 'confirmed' | 'failed'
+  transactionSignature: string | null
+  error: { code: string; message: string } | null
+}
+
+export interface SeriesView {
+  series: Series
+  /** Where the numbers came from: the quote service, or the local simulator. */
+  transport: 'live' | 'simulated'
+  /** Set when the live route failed and the simulator took over. */
+  transportNote: string | null
+}
+
+const API_BASE = import.meta.env.VITE_DEADLINE_API_URL ?? '/api/v1/deadline'
+const SERIES_ID = 'fed-cut-dec-2026-devnet-v1'
+const TIMEOUT_MS = 6000
+
+export class DeadlineApiError extends Error {
+  code: string
+  status: number
+
+  constructor(status: number, code: string, message: string) {
+    super(message)
+    this.name = 'DeadlineApiError'
+    this.code = code
+    this.status = status
+  }
+}
+
+/** Plain-language copy for every documented API error code. */
+export const ERROR_COPY: Record<string, string> = {
+  INVALID_REQUEST: 'That request was rejected. Check the size and try again.',
+  INVALID_TRADER_SIGNATURE: 'The signature did not match the quoted transaction. Nothing was submitted.',
+  SERIES_NOT_FOUND: 'This future series no longer exists.',
+  QUOTE_NOT_FOUND: 'That quote has expired or was already closed.',
+  FILL_NOT_FOUND: 'No fill was recorded for that quote.',
+  SERIES_NOT_OPEN: 'This series is not accepting trades.',
+  QUOTE_EXPIRED: 'The quote expired before it was signed. Request a fresh one.',
+  QUOTE_MISMATCH: 'The signed transaction did not match the quote. Request a fresh one.',
+  TRADER_UNFUNDED: 'The wallet does not have enough mUSDC and SOL for this size.',
+  MAKER_CAPACITY: 'The maker is fully committed right now. Try a smaller size or wait.',
+  RATE_LIMITED: 'Too many requests. Wait a moment and retry.',
+  RPC_UNAVAILABLE: 'The chain could not be read. Retry shortly.',
+  REFERENCE_UNAVAILABLE: 'No fresh PREDICT reference price, so the maker cannot quote.',
+  TRANSACTION_FAILED: 'The transaction failed on chain.',
+  BLOCKHASH_EXPIRED: 'The blockhash expired before the transaction landed. Request a new quote.',
+}
+
+export function errorMessage(error: unknown): string {
+  if (error instanceof DeadlineApiError) return ERROR_COPY[error.code] ?? error.message
+  if (error instanceof Error) return error.message
+  return 'Something went wrong.'
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), TIMEOUT_MS)
+  try {
+    const response = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      signal: controller.signal,
+      headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
+    })
+    const payload = await response.json().catch(() => null)
+    if (!response.ok) {
+      const detail = payload?.error
+      throw new DeadlineApiError(
+        response.status,
+        typeof detail?.code === 'string' ? detail.code : 'INVALID_REQUEST',
+        typeof detail?.message === 'string' ? detail.message : `The quote service returned ${response.status}.`,
+      )
+    }
+    return payload as T
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
+
+export const deadline = {
+  seriesId: SERIES_ID,
+
+  getSeries: (seriesId = SERIES_ID) => request<Series>(`/series/${seriesId}`),
+
+  requestQuote: (input: { seriesId?: string; trader: Address; side: Side; quantity: UInt }) =>
+    request<Quote>('/quotes', {
+      method: 'POST',
+      body: JSON.stringify({
+        seriesId: input.seriesId ?? SERIES_ID,
+        trader: input.trader,
+        side: input.side,
+        quantity: input.quantity,
+      }),
+    }),
+
+  submitFill: (quoteId: string, signedTransactionBase64: string) =>
+    request<Fill>(`/quotes/${quoteId}/fill`, {
+      method: 'POST',
+      body: JSON.stringify({ signedTransactionBase64 }),
+    }),
+
+  getFill: (quoteId: string) => request<Fill>(`/quotes/${quoteId}/fill`),
+}
+
+export function baseUnitsToNumber(value: UInt): number {
+  return Number(BigInt(value)) / Number(TOKEN_SCALE)
+}
+
+/** YES price in cents for display, from base units. */
+export function baseUnitsToCents(value: UInt | null): string {
+  if (value === null) return '—'
+  return `${(baseUnitsToNumber(value) * 100).toFixed(2)}¢`
+}
+
+export function sideDeposit(side: Side, entryYesPrice: UInt): bigint {
+  const price = BigInt(entryYesPrice)
+  return side === 'long' ? price : TOKEN_SCALE - price
+}

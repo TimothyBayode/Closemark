@@ -71,4 +71,16 @@ The production build and all five escrow tests passed, including settlement pric
 
 News is read from the CoinDesk, Cointelegraph and Federal Reserve RSS feeds by [`server/news.mjs`](server/news.mjs). Those feeds send no CORS headers, so the browser calls `/api/news`: in development `vite.config.ts` mounts that route on the dev server, and in production [`api/news.mjs`](api/news.mjs) is the serverless handler. Headlines are cached five minutes server-side and tagged to catalog markets by keyword in `lib/market-news.ts`, which also holds the saved headline set the page falls back to when the route is unreachable. OrbitFlare supplies RPC and streaming, not editorial news — keep that distinction if the news source changes. If the backend takes this over, keep the response shape (`items[]` with `title`, `url`, `source`, `publishedAt`, `summary`, `markets`, `topics`, plus `fetchedAt`).
 
+## Deadline future frontend wiring
+
+The long/short ticket is built against the contract in [`backend/deadline/quote-fill-api.md`](backend/deadline/quote-fill-api.md) and reads `VITE_DEADLINE_API_URL` (default `/api/v1/deadline`).
+
+- [`lib/deadline-quote.ts`](lib/deadline-quote.ts) holds the `Series`/`Quote`/`Fill` types, the fetch client, and the plain-language copy for every documented error code. Amounts stay integer base-unit strings across the boundary.
+- [`hooks/use-deadline-series.ts`](hooks/use-deadline-series.ts) polls the series; [`hooks/use-deadline-trade.ts`](hooks/use-deadline-trade.ts) runs guard → quote → sign → submit → poll, re-posting the same quote ID and signed bytes on retry so a dropped response cannot open a second position.
+- [`components/markets/deadline-contract.tsx`](components/markets/deadline-contract.tsx) renders terms from the series (never module constants), the ticket, fill status and positions. `/markets` shows a per-market futures strip, and news cards link to `/markets/<slug>?side=long|short`.
+- The dev server answers `GET /api/v1/deadline/series/:id` with the real draft config via [`server/deadline-draft.mjs`](server/deadline-draft.mjs) and refuses quotes with `409 SERIES_NOT_OPEN`. It is a dev-only view: mount the backend service in production.
+- The backend only issues quotes for `status: "fixture"` series. Until an approved schedule, funded maker and resolver exist, the UI shows the draft terms and a **simulated** series ([`lib/deadline-sim.ts`](lib/deadline-sim.ts)) that prices off the live PREDICT mark. Simulation builds and signs nothing; every simulated number is labelled. Remove or gate it once real quotes exist.
+
+Positions are not yet listed from the backend: there is no read endpoint for open positions in the contract, so only the just-filled position and the simulated history appear on the market page. Settlement and claims need the resolver's observed window and remain unimplemented on the frontend.
+
 **Demo goal:** One public Fed event, one deadline future and one sourced alert. Show a real PREDICT swap, a trader opening a long or short against available liquidity, and an on-chain payout before the event verdict. Include a public repo, a short demo and transaction links. Identify the hackathon work built on top of the existing frontend. The submission cutoff is **Dec. 8, 2026, 4:00 p.m. ET (21:00 UTC)**.

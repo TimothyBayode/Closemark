@@ -4,7 +4,7 @@ import { ArrowUpRight, CalendarClock, Newspaper, RefreshCw, Rss, TrendingUp } fr
 import { PageHeader, PageLayout } from '@/components/layout/page-layout'
 import { useMarketNews } from '@/hooks/use-market-news'
 import { usePredictMarkets } from '@/hooks/use-predict-markets'
-import { MARKET_CATALOG } from '@/lib/market-catalog'
+import { MARKET_CATALOG, FED_MARKET_SLUG } from '@/lib/market-catalog'
 import { marketLabelFor, newsAge } from '@/lib/market-news'
 import { cn } from '@/lib/utils'
 import { formatMarketTime, formatOutcomePrice } from '@/utils/format'
@@ -178,18 +178,40 @@ export default function FeedPage() {
 
                       {item.markets.length > 0 && (
                         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                          {item.markets.map(slug => (
-                            <Link
-                              key={slug}
-                              to={`/markets/${slug}`}
-                              className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
-                            >
-                              {marketLabelFor(slug)}
-                              <span className="font-mono tabular-nums text-foreground">
-                                {formatOutcomePrice(markets.get(MARKET_CATALOG.find(listing => listing.slug === slug)?.address ?? '')?.yesPrice ?? null)}
+                          {item.markets.map(slug => {
+                            const price = formatOutcomePrice(
+                              markets.get(MARKET_CATALOG.find(listing => listing.slug === slug)?.address ?? '')?.yesPrice ?? null,
+                            )
+                            return (
+                              <span key={slug} className="inline-flex items-center gap-1.5">
+                                <Link
+                                  to={`/markets/${slug}`}
+                                  className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                                >
+                                  {marketLabelFor(slug)}
+                                  <span className="font-mono tabular-nums text-foreground">{price}</span>
+                                </Link>
+                                {slug === FED_MARKET_SLUG && (
+                                  <>
+                                    <Link
+                                      to={`/markets/${slug}?side=long`}
+                                      title="Quote a long on the Fed deadline future"
+                                      className="inline-flex items-center rounded-md border border-success/30 bg-success/5 px-2 py-1 text-[11px] font-medium text-success transition-colors hover:bg-success/10"
+                                    >
+                                      Long
+                                    </Link>
+                                    <Link
+                                      to={`/markets/${slug}?side=short`}
+                                      title="Quote a short on the Fed deadline future"
+                                      className="inline-flex items-center rounded-md border border-danger/30 bg-danger/5 px-2 py-1 text-[11px] font-medium text-danger transition-colors hover:bg-danger/10"
+                                    >
+                                      Short
+                                    </Link>
+                                  </>
+                                )}
                               </span>
-                            </Link>
-                          ))}
+                            )
+                          })}
                         </div>
                       )}
                     </article>
