@@ -5,6 +5,7 @@ import { PageHeader, PageLayout } from '@/components/layout/page-layout'
 import { MarketStatus } from '@/components/markets/market-status'
 import { Button } from '@/components/ui/button'
 import { useDeadlineSeries } from '@/hooks/use-deadline-series'
+import { formatCutoffIn, tradabilityFor } from '@/lib/deadline-freshness'
 import { usePredictMarkets } from '@/hooks/use-predict-markets'
 import { FED_MARKET_SLUG, MARKET_CATALOG } from '@/lib/market-catalog'
 import { TOKEN_SCALE } from '@/lib/predict-market'
@@ -32,6 +33,8 @@ export default function MarketsPage() {
   const series = useDeadlineSeries({ referenceYesPriceBaseUnits })
   const futures = futuresStateLabel(series)
   const schedule = series.series?.schedule ?? null
+  const tradability = tradabilityFor(series.series, Date.now())
+  const cutoffIn = formatCutoffIn(tradability.secondsToCutoff)
 
   useEffect(() => {
     const title = document.title
@@ -116,15 +119,17 @@ export default function MarketsPage() {
                         </div>
                       </dl>
                       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                        <span>{schedule ? `Cutoff ${formatMarketTime(schedule.cutoff * 1000)}` : 'No approved schedule'}</span>
+                        <span>{schedule ? `Cutoff ${formatMarketTime(schedule.cutoff * 1000)}${cutoffIn ? ` · ${cutoffIn}` : ''}` : 'No approved schedule'}</span>
                         <span>{series.series ? `${series.series.availableContracts.long} contracts` : '—'}</span>
                       </div>
                       <div className="mt-2 grid grid-cols-2 gap-2">
                         <Link to={`/markets/${listing.slug}?side=long`}
+                          title={tradability.tradable ? 'Quote a long on the deadline future' : `Not tradable now: ${tradability.reason ?? 'no open series'}`}
                           className="inline-flex items-center justify-center gap-1 rounded-md border border-success/30 bg-success/5 px-2 py-1.5 text-xs font-medium text-success transition-colors hover:bg-success/10">
                           <ArrowUpRight className="size-3.5" aria-hidden /> Long
                         </Link>
                         <Link to={`/markets/${listing.slug}?side=short`}
+                          title={tradability.tradable ? 'Quote a short on the deadline future' : `Not tradable now: ${tradability.reason ?? 'no open series'}`}
                           className="inline-flex items-center justify-center gap-1 rounded-md border border-danger/30 bg-danger/5 px-2 py-1.5 text-xs font-medium text-danger transition-colors hover:bg-danger/10">
                           <ArrowDownRight className="size-3.5" aria-hidden /> Short
                         </Link>

@@ -54,6 +54,14 @@ function deadlineEndpoint(): Plugin {
           if (!document) return send(404, { error: { code: 'SERIES_NOT_FOUND', message: 'Unknown deadline series.' } })
           return send(200, document)
         }
+        if (url.pathname.startsWith('/positions')) {
+          return send(501, {
+            error: {
+              code: 'POSITIONS_UNAVAILABLE',
+              message: 'The dev server does not publish positions or claims. Mount the backend service.',
+            },
+          })
+        }
         return send(409, { error: { code: 'SERIES_NOT_OPEN', message: 'The dev server does not issue deadline quotes. Mount the backend service.' } })
       })
     },

@@ -3,7 +3,9 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowUpRight, Landmark, RefreshCw, TrendingUp } from 'lucide-react'
 import { PageHeader, PageLayout } from '@/components/layout/page-layout'
 import { DeadlineContract } from '@/components/markets/deadline-contract'
+import { DeadlinePositions } from '@/components/markets/deadline-positions'
 import { MarketStatus } from '@/components/markets/market-status'
+import { SettlementEvidence } from '@/components/markets/settlement-evidence'
 import { SpotTradeTicket } from '@/components/markets/spot-trade-ticket'
 import { Button } from '@/components/ui/button'
 import { usePredictMarkets } from '@/hooks/use-predict-markets'
@@ -98,6 +100,8 @@ function MarketDetail({ listing }: { listing: MarketListing }) {
         {isFedMarket && (
           <>
             <DeadlineContract referencePrice={error || market?.status !== 'open' ? null : market.yesPrice} preselectedSide={preselectedSide} />
+            <DeadlinePositions />
+            <SettlementEvidence />
             <section aria-labelledby="market-key-dates" className="space-y-3 rounded-xl border bg-surface/40 p-5 text-sm">
               <h2 id="market-key-dates" className="font-semibold">Key dates</h2>
               <a href="https://www.bls.gov/schedule/news_release/empsit.htm" target="_blank" rel="noreferrer" className="flex items-center justify-between gap-3 text-xs text-muted-foreground hover:text-foreground">

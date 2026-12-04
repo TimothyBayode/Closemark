@@ -14,6 +14,14 @@ import type { Address, Fill, Quote, Series, Side, UInt } from '@/lib/deadline-qu
  */
 
 const STORAGE_KEY = 'closemark-deadline-sim-v1'
+
+/**
+ * The simulator is a development tool. It is compiled in only for `vite dev`
+ * builds, or when `VITE_DEADLINE_SIM=1` is set for a deliberate preview build,
+ * so a production demo can never show a fabricated fill next to real trading.
+ */
+export const SIMULATION_ENABLED = Boolean(import.meta.env.DEV) || import.meta.env.VITE_DEADLINE_SIM === '1'
+
 const SERIES_ID = 'fed-cut-dec-2026-devnet-v1'
 const POOL = '4agFD9gMMkMZQxnJQZY5LSf5wyzgQgisG3Eanj1J4Qeq'
 const ESCROW = '6ufYtSkbXJmPu6Eq2y8qs3PXX9Z7ch9oXa9ABKx1hb2s'

@@ -61,6 +61,71 @@ export interface Fill {
   error: { code: string; message: string } | null
 }
 
+/**
+ * Settlement and position reads are a proposed extension of the quote service
+ * (see backend/deadline/positions-read-api.md). The ticket renders "not
+ * published yet" until the route answers, so nothing invents a live position.
+ */
+export interface Settlement {
+  markBaseUnits: UInt
+  settledAt: UnixSeconds
+  transactionSignature: string | null
+  /** SHA-256 of the canonical observation JSON the resolver signed over. */
+  observationHash: string
+  observations: SettlementObservation[] | null
+  evidenceUrl: string | null
+}
+
+export interface SettlementObservation {
+  slot: number
+  time: UnixSeconds
+  minReserve: number
+  yesMicros: number
+}
+
+export interface Position {
+  positionAddress: Address
+  seriesId: string
+  trader: Address
+  side: Side
+  quantity: UInt
+  entryYesPriceBaseUnits: UInt
+  traderCollateralBaseUnits: UInt
+  makerCollateralBaseUnits: UInt
+  openedAt: UnixSeconds
+  transactionSignature: string | null
+  settlement: Settlement | null
+  claim: {
+    claimable: boolean
+    payoutBaseUnits: UInt | null
+    claimed: boolean
+    claimSignature: string | null
+  } | null
+  refund: {
+    eligible: boolean
+    refunded: boolean
+    refundSignature: string | null
+  } | null
+}
+
+export interface PositionsResponse {
+  positions: Position[]
+  observedAt: UnixSeconds
+}
+
+export interface ClaimIntent {
+  positionAddress: Address
+  transactionBase64: string
+  expiresAt: UnixSeconds
+}
+
+export interface ClaimResult {
+  positionAddress: Address
+  status: 'pending' | 'confirmed' | 'failed'
+  transactionSignature: string | null
+  error: { code: string; message: string } | null
+}
+
 export interface SeriesView {
   series: Series
   /** Where the numbers came from: the quote service, or the local simulator. */
@@ -102,6 +167,11 @@ export const ERROR_COPY: Record<string, string> = {
   REFERENCE_UNAVAILABLE: 'No fresh PREDICT reference price, so the maker cannot quote.',
   TRANSACTION_FAILED: 'The transaction failed on chain.',
   BLOCKHASH_EXPIRED: 'The blockhash expired before the transaction landed. Request a new quote.',
+  POSITIONS_UNAVAILABLE: 'The service does not publish positions yet, so only positions opened in this session are shown.',
+  NOTHING_TO_CLAIM: 'There is no payout to claim on this position yet.',
+  ALREADY_CLAIMED: 'This position has already paid out.',
+  CLAIM_EXPIRED: 'The claim transaction expired. Request a new one.',
+  REFUND_NOT_DUE: 'The refund window opens after the observation window closes.',
 }
 
 export function errorMessage(error: unknown): string {
@@ -157,6 +227,22 @@ export const deadline = {
     }),
 
   getFill: (quoteId: string) => request<Fill>(`/quotes/${quoteId}/fill`),
+
+  getPositions: (trader: Address, seriesId = SERIES_ID) =>
+    request<PositionsResponse>(`/positions?trader=${encodeURIComponent(trader)}&seriesId=${encodeURIComponent(seriesId)}`),
+
+  /** Builds the wallet-signed payout (or refund) transaction for one position. */
+  requestClaim: (positionAddress: Address, trader: Address) =>
+    request<ClaimIntent>(`/positions/${positionAddress}/claim`, {
+      method: 'POST',
+      body: JSON.stringify({ trader }),
+    }),
+
+  submitClaim: (positionAddress: Address, signedTransactionBase64: string) =>
+    request<ClaimResult>(`/positions/${positionAddress}/claim/fill`, {
+      method: 'POST',
+      body: JSON.stringify({ signedTransactionBase64 }),
+    }),
 }
 
 export function baseUnitsToNumber(value: UInt): number {

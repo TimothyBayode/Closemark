@@ -4,8 +4,11 @@ import { ArrowUpRight, CalendarClock, Newspaper, RefreshCw, Rss, TrendingUp } fr
 import { PageHeader, PageLayout } from '@/components/layout/page-layout'
 import { useMarketNews } from '@/hooks/use-market-news'
 import { usePredictMarkets } from '@/hooks/use-predict-markets'
+import { useDeadlineSeries } from '@/hooks/use-deadline-series'
+import { QUOTE_TTL_SECONDS, windowCopyFor } from '@/lib/deadline-freshness'
 import { MARKET_CATALOG, FED_MARKET_SLUG } from '@/lib/market-catalog'
 import { marketLabelFor, newsAge } from '@/lib/market-news'
+import { TOKEN_SCALE } from '@/lib/predict-market'
 import { cn } from '@/lib/utils'
 import { formatMarketTime, formatOutcomePrice } from '@/utils/format'
 
@@ -37,6 +40,13 @@ export default function FeedPage() {
   const { markets } = usePredictMarkets(addresses)
   const [filter, setFilter] = useState<'all' | string>('all')
   const [now, setNow] = useState(() => Date.now())
+
+  const fedListing = MARKET_CATALOG.find(listing => listing.slug === FED_MARKET_SLUG)
+  const fedPrice = fedListing ? markets.get(fedListing.address)?.yesPrice ?? null : null
+  const referenceYesPriceBaseUnits = fedPrice === null ? null : String(BigInt(Math.round(fedPrice * Number(TOKEN_SCALE))))
+  const series = useDeadlineSeries({ referenceYesPriceBaseUnits })
+  // A headline is only tradable if a quote issued now would still clear the cutoff.
+  const tradableWindow = windowCopyFor(series.series, now)
 
   useEffect(() => {
     const title = document.title
@@ -192,22 +202,50 @@ export default function FeedPage() {
                                   <span className="font-mono tabular-nums text-foreground">{price}</span>
                                 </Link>
                                 {slug === FED_MARKET_SLUG && (
-                                  <>
-                                    <Link
-                                      to={`/markets/${slug}?side=long`}
-                                      title="Quote a long on the Fed deadline future"
-                                      className="inline-flex items-center rounded-md border border-success/30 bg-success/5 px-2 py-1 text-[11px] font-medium text-success transition-colors hover:bg-success/10"
+                                  <span className="inline-flex flex-wrap items-center gap-1.5">
+                                    <span
+                                      title={tradableWindow.tradable
+                                        ? `A quote issued now is valid for ${QUOTE_TTL_SECONDS} seconds and clears the ${tradableWindow.label}.`
+                                        : tradableWindow.label}
+                                      className={cn(
+                                        'rounded-md border px-2 py-1 text-[10px] font-medium',
+                                        tradableWindow.tone === 'open'
+                                          ? 'border-success/30 bg-success/5 text-success'
+                                          : tradableWindow.tone === 'warning'
+                                            ? 'border-warning/30 bg-warning/5 text-warning'
+                                            : 'border-border text-muted-foreground',
+                                      )}
                                     >
-                                      Long
-                                    </Link>
-                                    <Link
-                                      to={`/markets/${slug}?side=short`}
-                                      title="Quote a short on the Fed deadline future"
-                                      className="inline-flex items-center rounded-md border border-danger/30 bg-danger/5 px-2 py-1 text-[11px] font-medium text-danger transition-colors hover:bg-danger/10"
-                                    >
-                                      Short
-                                    </Link>
-                                  </>
+                                      {tradableWindow.label}
+                                    </span>
+                                    {tradableWindow.tradable ? (
+                                      <>
+                                        <Link
+                                          to={`/markets/${slug}?side=long`}
+                                          title={`Quote a long on the Fed deadline future · entry fixed for ${QUOTE_TTL_SECONDS}s`}
+                                          className="inline-flex items-center rounded-md border border-success/30 bg-success/5 px-2 py-1 text-[11px] font-medium text-success transition-colors hover:bg-success/10"
+                                        >
+                                          Long
+                                        </Link>
+                                        <Link
+                                          to={`/markets/${slug}?side=short`}
+                                          title={`Quote a short on the Fed deadline future · entry fixed for ${QUOTE_TTL_SECONDS}s`}
+                                          className="inline-flex items-center rounded-md border border-danger/30 bg-danger/5 px-2 py-1 text-[11px] font-medium text-danger transition-colors hover:bg-danger/10"
+                                        >
+                                          Short
+                                        </Link>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <span title={tradableWindow.label} aria-disabled className="inline-flex cursor-not-allowed items-center rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground/60">
+                                          Long
+                                        </span>
+                                        <span title={tradableWindow.label} aria-disabled className="inline-flex cursor-not-allowed items-center rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground/60">
+                                          Short
+                                        </span>
+                                      </>
+                                    )}
+                                  </span>
                                 )}
                               </span>
                             )

@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/button'
 import { useDeadlineSeries } from '@/hooks/use-deadline-series'
 import { useDeadlineTrade } from '@/hooks/use-deadline-trade'
 import { useDevnetWallet, walletSigner } from '@/hooks/use-devnet-wallet'
+import { decodeBase64, encodeBase64 } from '@/lib/base64'
+import { tradabilityFor, QUOTE_TTL_SECONDS } from '@/lib/deadline-freshness'
 import { baseUnitsToCents, type Series, type Side } from '@/lib/deadline-quote'
 import { resetSimulation, simulatedPositions } from '@/lib/deadline-sim'
 import { formatTokenAmount, TOKEN_SCALE } from '@/lib/predict-market'
@@ -12,16 +14,6 @@ import { cn } from '@/lib/utils'
 import evidence from '@/programs/deadline-escrow/fed-devnet-observations.json'
 
 const PROOF_URL = `https://explorer.solana.com/address/${evidence.position}?cluster=devnet`
-
-function decodeBase64(value: string) {
-  return Uint8Array.from(atob(value), character => character.charCodeAt(0))
-}
-
-function encodeBase64(bytes: Uint8Array) {
-  let binary = ''
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary)
-}
 
 function formatCountdown(ms: number) {
   const seconds = Math.ceil(Math.max(0, ms) / 1000)
@@ -87,23 +79,23 @@ export function DeadlineContract({ referencePrice, preselectedSide }: { referenc
   const schedule = active?.schedule ?? null
   const available = active ? BigInt(active.availableContracts[side]) : 0n
   const size = /^\d{1,7}$/.test(quantity) && Number(quantity) > 0 ? BigInt(quantity) : null
-  const secondsToCutoff = schedule ? schedule.cutoff - Math.floor(now / 1000) : null
-  const cutoffTooClose = secondsToCutoff !== null && secondsToCutoff < 45
+  const tradability = tradabilityFor(active, now)
 
   const gate = (() => {
     if (!active) return 'The quote service did not return this series.'
-    if (active.state !== 'open') return simulated ? 'The simulated series has closed.' : 'No series is open for trading yet.'
+    if (active.state !== 'open') return simulated ? 'The simulated series has closed.' : tradability.reason ?? 'No series is open for trading yet.'
     if (referenceYesPriceBaseUnits === null) return 'Waiting for a fresh PREDICT reference price.'
+    if (!tradability.tradable) return tradability.reason
     if (available === 0n) return 'No contracts are available right now.'
     if (size === null) return 'Enter a whole number of contracts.'
     if (size > available) return `At most ${available} contracts are available.`
-    if (cutoffTooClose) return 'The trading cutoff is too close to quote safely.'
     if (!simulated && !wallet.connected) return 'Connect a devnet wallet to trade.'
     return null
   })()
 
   const positions = simulated ? simulatedPositions() : []
   const fill = trade.fill
+  const entryLabel = baseUnitsToCents(trade.quote?.entryYesPriceBaseUnits ?? active?.referenceYesPriceBaseUnits ?? null)
 
   return (
     <section aria-labelledby="deadline-title" className="overflow-hidden rounded-xl border border-border bg-surface/50">
@@ -156,6 +148,9 @@ export function DeadlineContract({ referencePrice, preselectedSide }: { referenc
                 {schedule ? new Date(schedule.cutoff * 1000).toUTCString().replace(/ GMT$/, ' UTC') : 'Not scheduled'}
               </dd>
               {schedule && <dd className="mt-0.5 font-mono text-xs text-muted-foreground">in {formatCountdown((schedule.cutoff * 1000) - now)}</dd>}
+              {schedule && !tradability.tradable && tradability.reason && (
+                <dd className="mt-0.5 text-xs text-warning">{tradability.reason}</dd>
+              )}
             </div>
             <div>
               <dt className="text-xs text-muted-foreground">Observation window</dt>
@@ -181,15 +176,22 @@ export function DeadlineContract({ referencePrice, preselectedSide }: { referenc
 
         {!schedule && !simulated && (
           <div className="rounded-lg border bg-background/60 p-4">
-            <p className="text-sm font-medium">No executable series yet</p>
+            <p className="text-sm font-medium">{active ? 'No executable series yet' : 'No series published'}</p>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              The Fed series is still a draft: no schedule, maker or resolver is approved, so the service will not issue a
-              quote. You can review the trade flow against the live reference mark with a simulated series.
+              {!active
+                ? 'The quote service did not return this series. It may not be mounted yet; the ticket enables itself as soon as a series is published.'
+                : <>The Fed series is still a draft: no schedule, maker or resolver is approved, so the service will not issue a
+                  quote.
+                  {series.simulationAvailable
+                    ? ' You can review the trade flow against the live reference mark with a simulated series.'
+                    : ' The ticket below is wired to the quote API and enables itself as soon as the series opens.'}</>}
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <Button type="button" variant="outline" onClick={series.simulate}>
-                Preview the trade flow
-              </Button>
+              {series.simulationAvailable && (
+                <Button type="button" variant="outline" onClick={series.simulate}>
+                  Preview the trade flow
+                </Button>
+              )}
               <button type="button" onClick={() => void series.refresh()}
                 className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">
                 <RefreshCw className={cn('size-3.5', series.loading && 'animate-spin')} /> Recheck the service
@@ -267,8 +269,8 @@ export function DeadlineContract({ referencePrice, preselectedSide }: { referenc
                 </>
               ) : (
                 <p className="text-muted-foreground">
-                  A quote fixes your entry, your collateral and the position account. Both sides always escrow exactly 1 mUSDC
-                  per contract between them.
+                  A quote fixes your entry, your collateral and the position account, and is valid for {QUOTE_TTL_SECONDS} seconds.
+                  Both sides always escrow exactly 1 mUSDC per contract between them.
                 </p>
               )}
 
@@ -351,9 +353,9 @@ export function DeadlineContract({ referencePrice, preselectedSide }: { referenc
         )}
 
         <p className="text-xs leading-relaxed text-muted-foreground">
-          Both sides escrow against the same YES entry price: at {baseUnitsToCents(trade.quote?.entryYesPriceBaseUnits ?? active?.referenceYesPriceBaseUnits ?? null)} the long deposits that
-          price per contract and the short deposits the remainder. At settlement each matched pair pays out 1 mUSDC in total,
-          split by the time-weighted YES price over the window.
+          Both sides escrow against the same YES entry price
+          {entryLabel === '—' ? '' : `: at ${entryLabel} the long deposits that price per contract and the short deposits the remainder`}.
+          {' '}At settlement each matched pair pays out 1 mUSDC in total, split by the time-weighted YES price over the window.
         </p>
       </div>
 

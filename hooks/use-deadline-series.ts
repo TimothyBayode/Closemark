@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { deadline, errorMessage, type Series } from '@/lib/deadline-quote'
-import { simulatedSeries } from '@/lib/deadline-sim'
+import { SIMULATION_ENABLED, simulatedSeries } from '@/lib/deadline-sim'
 
 const REFRESH_MS = 20_000
 
@@ -52,7 +52,9 @@ export function useDeadlineSeries({ referenceYesPriceBaseUnits }: { referenceYes
     liveError,
     loading,
     refresh,
-    simulate: () => setSimulated(true),
+    /** No-op outside a development build: the simulator is not a demo path. */
+    simulate: () => { if (SIMULATION_ENABLED) setSimulated(true) },
     stopSimulating: () => setSimulated(false),
+    simulationAvailable: SIMULATION_ENABLED,
   }
 }
