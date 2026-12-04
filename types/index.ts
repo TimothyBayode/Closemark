@@ -1,4 +1,4 @@
-// Domain types for GoalScape.
+// Domain types for Closemark.
 // These describe the shape of data the app renders. For now they are backed by
 // mock data (see /mock). Backend sources (Supabase, TxLINE, Solana) will
 // populate the same shapes later.

@@ -1,10 +1,9 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Goal, Loader2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { PageLayout, PageHeader, TabBar } from '@/components/layout/page-layout'
 import { MatchCard } from '@/components/shared/match-card'
-import { DashboardPanel } from '@/components/panels/dashboard-panel'
 import { competitions } from '@/mock'
 import { fetchFixtures } from '@/services'
 import type { Match, MatchStatus } from '@/types'
@@ -39,15 +38,8 @@ export default function MatchesPage() {
   )
 
   return (
-    <PageLayout panel={<DashboardPanel />}>
-      <PageHeader
-        breadcrumb={
-          <span className="flex items-center gap-2">
-            <Goal className="h-4 w-4" />
-            Matches
-          </span>
-        }
-      />
+    <PageLayout>
+      <PageHeader />
       <TabBar
         tabs={statusTabs.map((t) => t.label)}
         active={status}

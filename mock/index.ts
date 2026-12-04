@@ -1,4 +1,4 @@
-// Mock data for GoalScape.
+// Mock data for Closemark.
 // TODO: Replace these fixtures with live sources:
 //   - Match/score feed via TxLINE SSE
 //   - Markets + settlements from Supabase PostgreSQL

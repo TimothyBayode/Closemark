@@ -3,7 +3,6 @@
 import { useState, useEffect } from 'react'
 import { Trophy, Flame, Loader2 } from 'lucide-react'
 import { PageLayout, PageHeader, TabBar } from '@/components/layout/page-layout'
-import { ContextPanel, PanelDivider, PanelMetric } from '@/components/panels/context-panel'
 import { fetchCommunity } from '@/services'
 import type { User } from '@/types'
 import { cn } from '@/lib/utils'
@@ -31,8 +30,8 @@ export default function LeaderboardPage() {
   })
 
   return (
-    <PageLayout panel={<LeaderboardPanel topUsers={ranked} />}>
-      <PageHeader breadcrumb={<span>My GoalScape</span>} title="Leaderboard" />
+    <PageLayout>
+      <PageHeader />
 
       <TabBar tabs={TABS} active={tab} onSelect={setTab} className="mt-2" />
 
@@ -85,39 +84,5 @@ export default function LeaderboardPage() {
         )}
       </div>
     </PageLayout>
-  )
-}
-
-function LeaderboardPanel({ topUsers }: { topUsers: User[] }) {
-  const top: User = topUsers.length > 0 ? topUsers[0] : { id: '', username: '—', avatarColor: '#6b7280', roi: 0, accuracy: 0, predictions: 0, winStreak: 0, followers: 0, following: 0 }
-  return (
-    <ContextPanel title="Season Leader">
-      <div className="rounded-lg border border-border bg-card p-4 text-center">
-        <span
-          className="mx-auto flex h-14 w-14 items-center justify-center rounded-full text-lg font-semibold text-background"
-          style={{ backgroundColor: top.avatarColor }}
-        >
-          {top.username.slice(0, 1).toUpperCase()}
-        </span>
-        <p className="mt-3 text-base font-semibold text-foreground">{top.username}</p>
-        <p className="text-[12px] text-muted-foreground">{top.followers.toLocaleString()} followers</p>
-      </div>
-
-      <PanelDivider />
-
-      <div className="grid grid-cols-2 gap-4">
-        <PanelMetric label="ROI" value={`+${top.roi}%`} accent="#22c55e" />
-        <PanelMetric label="Accuracy" value={`${top.accuracy}%`} accent="#3b82f6" />
-        <PanelMetric label="Predictions" value={String(top.predictions)} />
-        <PanelMetric label="Streak" value={String(top.winStreak)} accent="#facc15" />
-      </div>
-
-      <PanelDivider />
-
-      <p className="text-[11px] leading-relaxed text-muted-foreground">
-        Rankings are computed from settled on-chain positions. Rewards for the top
-        10 predictors are distributed at season end.
-      </p>
-    </ContextPanel>
   )
 }

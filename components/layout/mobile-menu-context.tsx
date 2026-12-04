@@ -5,7 +5,11 @@ import { createContext, useContext, type ReactNode } from 'react'
 interface MobileMenuContextValue {
   open: () => void
   close: () => void
+  openSidebar: () => void
+  openSearch: (query?: string) => void
+  toggle: () => void
   isOpen: boolean
+  sidebarOpen: boolean
 }
 
 const MobileMenuContext = createContext<MobileMenuContextValue | null>(null)

@@ -24,6 +24,8 @@ interface AuthState {
   error: string | null
   /** Start a guest session (obtain JWT) */
   login: () => Promise<void>
+  /** Clear the current session */
+  logout: () => void
   /** Activate API token via on-chain subscription + wallet signature */
   activate: (params: ActivationParams) => Promise<void>
   /** True when JWT is available but API token is not yet activated */
@@ -89,6 +91,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const needsActivation = !!jwt && !subscriptionActivated
 
+  const logout = useCallback(() => {
+    setJwtState(null)
+    setApiTokenState(null)
+    setApiToken(null)
+    setExpiresAt(null)
+    setSubscriptionActivated(false)
+    setError(null)
+  }, [])
+
   return (
     <AuthContext.Provider
       value={{
@@ -99,6 +110,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         loading,
         error,
         login,
+        logout,
         activate,
         needsActivation,
       }}

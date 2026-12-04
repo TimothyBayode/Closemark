@@ -1,80 +1,104 @@
 'use client'
 
-import { useState, type ReactNode } from 'react'
-import { PanelRightClose, PanelRightOpen, Menu } from 'lucide-react'
+import { Fragment, type ReactNode } from 'react'
+import { Link, useLocation } from 'react-router-dom'
+import { ChevronRight, Menu } from 'lucide-react'
+import { MARKET_CATALOG } from '@/lib/market-catalog'
+import { HeaderActions } from './header-actions'
+import { HeaderSearch } from './header-search'
 import { cn } from '@/lib/utils'
 import { useMobileMenu } from './mobile-menu-context'
 
-/**
- * Two-column workspace: a scrollable main column and an optional right
- * context panel (like the reference's progress/assignees panel).
- */
-export function PageLayout({
-  children,
-  panel,
-}: {
-  children: ReactNode
-  panel?: ReactNode
-}) {
-  const [panelCollapsed, setPanelCollapsed] = useState(false)
+export function PageLayout({ children }: { children: ReactNode }) {
+  return <div className="h-full overflow-x-hidden overflow-y-auto">{children}</div>
+}
 
-  return (
-    <div className="flex h-full overflow-hidden">
-      <div className="flex-1 overflow-x-hidden overflow-y-auto">{children}</div>
-      {panel ? (
-        <div className="relative hidden min-w-0 xl:block">
-          <button
-            type="button"
-            onClick={() => setPanelCollapsed((v) => !v)}
-            className="absolute -left-2.5 top-1/2 z-10 flex h-6 w-5 -translate-y-1/2 items-center justify-center rounded-l-md border border-r-0 border-border bg-background text-muted-foreground shadow-sm transition-all duration-200 ease-out hover:bg-accent hover:text-foreground"
-            aria-label={panelCollapsed ? 'Show panel' : 'Hide panel'}
-          >
-            {panelCollapsed ? (
-              <PanelRightOpen className="h-3.5 w-3.5" />
-            ) : (
-              <PanelRightClose className="h-3.5 w-3.5" />
-            )}
-          </button>
-          <aside
-            className={cn(
-              'overflow-y-auto border-l border-border bg-background transition-[width] duration-200 ease-out',
-              panelCollapsed ? 'w-0 overflow-hidden' : 'w-[340px]',
-            )}
-          >
-            {panel}
-          </aside>
-        </div>
-      ) : null}
-    </div>
-  )
+interface Crumb {
+  label: string
+  href?: string
+}
+
+const STATIC_CRUMBS: Record<string, Crumb[]> = {
+  '/feed': [{ label: 'Discover' }, { label: 'News' }],
+  '/discussions': [{ label: 'Discover' }, { label: 'Discussions' }],
+  '/matches': [{ label: 'Discover' }, { label: 'Matches' }],
+  '/markets': [{ label: 'Markets' }],
+  '/portfolio': [{ label: 'My Closemark' }, { label: 'Portfolio' }],
+  '/leaderboard': [{ label: 'My Closemark' }, { label: 'Leaderboard' }],
+  '/notifications': [{ label: 'My Closemark' }, { label: 'Notifications' }],
+  '/profile': [{ label: 'My Closemark' }, { label: 'Profile' }],
+  '/settings': [{ label: 'System' }, { label: 'Settings' }],
+}
+
+function breadcrumbsFor(pathname: string): Crumb[] {
+  const trail = STATIC_CRUMBS[pathname]
+  if (trail) return trail
+  if (pathname.startsWith('/markets/')) {
+    const slug = pathname.slice('/markets/'.length)
+    const listing = MARKET_CATALOG.find((market) => market.slug === slug)
+    return [{ label: 'Markets', href: '/markets' }, { label: listing?.label ?? 'Market' }]
+  }
+  if (pathname.startsWith('/matches/')) {
+    return [{ label: 'Discover' }, { label: 'Matches', href: '/matches' }, { label: 'Match' }]
+  }
+  return [{ label: 'Closemark' }]
 }
 
 /** Header row used at the top of each workspace page. */
-export function PageHeader({
-  breadcrumb,
-  title,
-  actions,
-}: {
-  breadcrumb?: ReactNode
-  title?: ReactNode
-  actions?: ReactNode
-}) {
-  const { open, isOpen } = useMobileMenu()
+export function PageHeader({ actions }: { actions?: ReactNode }) {
+  const { openSidebar, isOpen, sidebarOpen } = useMobileMenu()
+  const { pathname } = useLocation()
+  const crumbs = breadcrumbsFor(pathname)
+  const sidebarVisible = sidebarOpen
+
   return (
-    <header className="sticky top-0 z-10 flex h-14 items-center justify-between border-b border-border bg-background/80 px-6 backdrop-blur">
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+    <header className="sticky top-0 z-10 grid h-14 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 border-b border-border bg-background/80 px-4 backdrop-blur xl:gap-4 xl:px-6">
+      <div className="flex min-w-0 items-center gap-2 text-sm">
         <button
           type="button"
-          onClick={open}
-          className={cn('md:hidden', isOpen && 'hidden')}
-          aria-label="Open menu"
+          onClick={openSidebar}
+          className={cn(
+            'flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-white transition-colors hover:bg-sidebar-accent hover:text-white light:text-foreground light:hover:text-foreground',
+            isOpen && 'hidden md:flex',
+          )}
+          aria-label="Open sidebar"
+          aria-expanded={sidebarVisible || isOpen}
         >
-          <Menu className="h-4 w-4" />
+          <Menu className="h-5 w-5" aria-hidden />
         </button>
-        {breadcrumb}
-        {title ? <span className="font-medium text-foreground">{title}</span> : null}
+
+        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+          {crumbs.map((crumb, index) => {
+            const current = index === crumbs.length - 1
+            return (
+              <Fragment key={`${crumb.label}-${index}`}>
+                {index > 0 && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" aria-hidden />}
+                {crumb.href && !current ? (
+                  <Link to={crumb.href} className="min-w-0 truncate text-muted-foreground transition-colors hover:text-foreground">
+                    {crumb.label}
+                  </Link>
+                ) : (
+                  <span
+                    className={cn('truncate text-muted-foreground', current && 'shrink-0 font-medium')}
+                    aria-current={current ? 'page' : undefined}
+                  >
+                    {crumb.label}
+                  </span>
+                )}
+              </Fragment>
+            )
+          })}
+        </nav>
       </div>
-      <div className="flex items-center gap-2">{actions}</div>
+
+      <div className="hidden w-full items-center lg:flex lg:w-[22rem] xl:w-[30rem] 2xl:w-[36rem]">
+        <HeaderSearch />
+      </div>
+
+      <div className="flex items-center justify-end gap-2 whitespace-nowrap">
+        {actions}
+        <HeaderActions />
+      </div>
     </header>
   )
 }

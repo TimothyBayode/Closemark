@@ -18,6 +18,18 @@ export function formatPercent(value: number, digits = 0): string {
   return `${value.toFixed(digits)}%`
 }
 
+const marketTime = new Intl.DateTimeFormat('en-US', {
+  month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC',
+})
+
+export function formatMarketTime(timestamp: number): string {
+  return `${marketTime.format(timestamp)} UTC`
+}
+
+export function formatOutcomePrice(price: number | null): string {
+  return price === null ? '—' : `${(price * 100).toFixed(2)}¢`
+}
+
 export function formatKickoff(iso: string): string {
   const d = new Date(iso)
   return d.toLocaleString('en-US', {

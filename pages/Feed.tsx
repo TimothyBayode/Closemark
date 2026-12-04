@@ -1,142 +1,267 @@
-import { useState, useEffect } from 'react'
-import { Home, TrendingUp, TrendingDown, Loader2 } from 'lucide-react'
-import { PageLayout, PageHeader } from '@/components/layout/page-layout'
-import { DashboardPanel } from '@/components/panels/dashboard-panel'
-import { Section } from '@/components/shared/section'
-import { MatchCard } from '@/components/shared/match-card'
-import { MarketCard } from '@/components/shared/market-card'
-import { CommunityPostCard } from '@/components/shared/community-post'
-import { ProofCard } from '@/components/shared/proof-card'
-import { fetchFixtures, fetchOddsForFixture } from '@/services'
-import { posts, settlements } from '@/mock'
-import type { Match, Market } from '@/types'
+import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { ArrowUpRight, CalendarClock, Newspaper, RefreshCw, Rss, TrendingUp } from 'lucide-react'
+import { PageHeader, PageLayout } from '@/components/layout/page-layout'
+import { useMarketNews } from '@/hooks/use-market-news'
+import { usePredictMarkets } from '@/hooks/use-predict-markets'
+import { MARKET_CATALOG } from '@/lib/market-catalog'
+import { marketLabelFor, newsAge } from '@/lib/market-news'
+import { cn } from '@/lib/utils'
+import { formatMarketTime, formatOutcomePrice } from '@/utils/format'
 
-const oddsChanges = [
-  { label: 'MCI vs LIV · Over 2.5', from: 1.95, to: 2.05, up: true },
-  { label: 'BAR vs MAD · BTTS Yes', from: 1.34, to: 1.28, up: false },
-  { label: 'MUN vs CHE · Man Utd', from: 1.5, to: 1.42, up: false },
-  { label: 'BAY vs DOR · Draw', from: 3.0, to: 3.2, up: true },
+const addresses = MARKET_CATALOG.map(market => market.address)
+
+const CALENDAR = [
+  {
+    title: 'November jobs report',
+    when: '2026-12-04T13:30:00.000Z',
+    detail: 'Bureau of Labor Statistics',
+    href: 'https://www.bls.gov/schedule/news_release/empsit.htm',
+  },
+  {
+    title: 'FOMC rate decision',
+    when: '2026-12-09T19:00:00.000Z',
+    detail: 'Federal Reserve',
+    href: 'https://www.federalreserve.gov/newsevents/2026-december.htm',
+  },
+  {
+    title: 'December pools settle',
+    when: '2026-12-14T20:00:00.000Z',
+    detail: 'Cutoff for the crypto and gold pools',
+    href: '/markets',
+  },
 ]
 
 export default function FeedPage() {
-  const [fixtures, setFixtures] = useState<Match[]>([])
-  const [fixturesLoading, setFixturesLoading] = useState(true)
-  const [trendingMarkets, setTrendingMarkets] = useState<Market[]>([])
-  const [marketsLoading, setMarketsLoading] = useState(true)
+  const news = useMarketNews()
+  const { markets } = usePredictMarkets(addresses)
+  const [filter, setFilter] = useState<'all' | string>('all')
+  const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
-    setFixturesLoading(true)
-    fetchFixtures()
-      .then(setFixtures)
-      .catch(() => setFixtures([]))
-      .finally(() => setFixturesLoading(false))
+    const title = document.title
+    document.title = 'News · Closemark'
+    return () => { document.title = title }
   }, [])
 
   useEffect(() => {
-    setMarketsLoading(true)
-    fetchFixtures()
-      .then((all) => {
-        const ids = all.slice(0, 2).map((m) => m.id)
-        return Promise.all(
-          ids.map((id) =>
-            fetchOddsForFixture(id).catch(() => [] as Market[]),
-          ),
-        )
-      })
-      .then((results) => setTrendingMarkets(results.flat()))
-      .catch(() => setTrendingMarkets([]))
-      .finally(() => setMarketsLoading(false))
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(timer)
   }, [])
 
-  const liveMatches = fixtures.filter((m) => m.status === 'live')
+  const visible = useMemo(
+    () => (filter === 'all' ? news.items : news.items.filter(item => item.markets.includes(filter))),
+    [filter, news.items],
+  )
 
   return (
-    <PageLayout panel={<DashboardPanel />}>
-      <PageHeader
-        breadcrumb={
-          <span className="flex items-center gap-2">
-            <Home className="h-4 w-4" />
-            Feed
-          </span>
-        }
-      />
+    <PageLayout>
+      <PageHeader />
 
-      <div className="mx-auto max-w-3xl px-6 py-6">
-        <div className="mb-8">
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-            Good afternoon, bcb
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Here&apos;s what&apos;s moving across football prediction markets today.
-          </p>
+      <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <header className="flex flex-wrap items-start justify-between gap-4">
+          <div className="max-w-2xl">
+            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">News</h1>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Headlines that move the odds on Closemark markets. Each story is read from a public news feed and matched
+              to the open pools it plausibly touches — the price is the pool's, not the article's.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <span
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium',
+                news.live ? 'border-success/30 bg-success/10 text-success' : 'border-warning/30 bg-warning/10 text-warning',
+              )}
+              title={news.live ? 'Reading the news feeds through the server route' : 'Showing the saved headline set'}
+            >
+              <span aria-hidden className="size-1.5 rounded-full bg-current" />
+              {news.live ? 'Live feeds' : 'Saved headlines'}
+            </span>
+            <button
+              type="button"
+              onClick={() => void news.refresh()}
+              disabled={news.loading}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <RefreshCw className={cn('size-3.5', news.loading && 'animate-spin')} aria-hidden />
+              {news.loading ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </div>
+        </header>
+
+        <div className="mt-4 flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter headlines by market">
+          <button
+            type="button"
+            onClick={() => setFilter('all')}
+            aria-pressed={filter === 'all'}
+            className={cn(
+              'cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
+              filter === 'all' ? 'border-primary/40 bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:text-foreground',
+            )}
+          >
+            All headlines
+          </button>
+          {MARKET_CATALOG.map(listing => (
+            <button
+              key={listing.slug}
+              type="button"
+              onClick={() => setFilter(listing.slug)}
+              aria-pressed={filter === listing.slug}
+              className={cn(
+                'cursor-pointer rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
+                filter === listing.slug ? 'border-primary/40 bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {listing.label}
+            </button>
+          ))}
         </div>
 
-        <Section title="Featured Live Matches">
-          {fixturesLoading ? (
-            <div className="flex items-center justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
-          ) : liveMatches.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No live matches right now.</p>
-          ) : (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {liveMatches.map((m) => (
-                <MatchCard key={m.id} match={m} />
-              ))}
+        {!news.live && (
+          <p role="status" className="mt-4 rounded-lg border border-warning/20 bg-warning/5 px-4 py-3 text-xs text-warning">
+            Live headlines are unavailable right now, so this is the saved set captured on Dec. 4, 2026.
+            {news.error && <span className="mt-1 block font-mono text-[11px] opacity-70">{news.error}</span>}
+          </p>
+        )}
+
+        <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
+          <section aria-labelledby="headlines-title">
+            <div className="mb-3 flex items-baseline justify-between gap-3">
+              <h2 id="headlines-title" className="flex items-center gap-1.5 text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <Newspaper className="size-3.5" aria-hidden /> Latest headlines
+              </h2>
+              <span className="text-xs text-muted-foreground">
+                {visible.length} {visible.length === 1 ? 'story' : 'stories'}
+              </span>
             </div>
-          )}
-        </Section>
 
-        <Section title="Trending Prediction Markets">
-          {marketsLoading ? (
-            <div className="flex items-center justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
-          ) : trendingMarkets.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No markets available.</p>
-          ) : (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {trendingMarkets.slice(0, 2).map((m) => (
-                <MarketCard key={m.id} market={m} />
-              ))}
+            {visible.length === 0 ? (
+              <p className="rounded-xl border border-border bg-surface/50 px-4 py-6 text-sm text-muted-foreground">
+                {filter === 'all'
+                  ? 'No headlines are available right now. Refresh in a moment.'
+                  : `No headline in this set mentions ${marketLabelFor(filter)}. Try another filter or refresh after the next release.`}
+              </p>
+            ) : (
+              <ul className="space-y-3">
+                {visible.map(item => (
+                  <li key={item.id}>
+                    <article className="rounded-xl border border-border bg-surface/50 p-4 transition-colors hover:border-primary/30">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                          <Rss className="size-3.5" aria-hidden /> {item.source}
+                        </span>
+                        <span aria-hidden>·</span>
+                        <time dateTime={item.publishedAt}>{newsAge(item.publishedAt, now)}</time>
+                        {item.topics.slice(0, 2).map(topic => (
+                          <span key={topic} className="rounded-full border border-border px-1.5 py-0.5 text-[10px] uppercase tracking-wide">
+                            {topic}
+                          </span>
+                        ))}
+                      </div>
+
+                      <h3 className="mt-2 text-sm leading-snug font-semibold tracking-tight">
+                        <a
+                          href={item.url}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                          className="inline-flex items-start gap-1 hover:text-primary"
+                        >
+                          {item.title}
+                          <ArrowUpRight className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                        </a>
+                      </h3>
+
+                      {item.summary && (
+                        <p className="mt-1.5 line-clamp-2 text-sm text-muted-foreground">{item.summary}</p>
+                      )}
+
+                      {item.markets.length > 0 && (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                          {item.markets.map(slug => (
+                            <Link
+                              key={slug}
+                              to={`/markets/${slug}`}
+                              className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                            >
+                              {marketLabelFor(slug)}
+                              <span className="font-mono tabular-nums text-foreground">
+                                {formatOutcomePrice(markets.get(MARKET_CATALOG.find(listing => listing.slug === slug)?.address ?? '')?.yesPrice ?? null)}
+                              </span>
+                            </Link>
+                          ))}
+                        </div>
+                      )}
+                    </article>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <aside className="space-y-3">
+            <div className="rounded-xl border border-border bg-surface/50 p-4">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                <CalendarClock className="size-3.5" aria-hidden /> On the calendar
+              </p>
+              <ul className="mt-3 space-y-3">
+                {CALENDAR.map(entry => {
+                  const external = entry.href.startsWith('http')
+                  const body = (
+                    <>
+                      <p className="text-sm font-medium text-foreground">{entry.title}</p>
+                      <p className="text-xs text-muted-foreground">{formatMarketTime(Date.parse(entry.when))} · {entry.detail}</p>
+                    </>
+                  )
+                  return (
+                    <li key={entry.title}>
+                      {external ? (
+                        <a href={entry.href} target="_blank" rel="noreferrer noopener" className="block hover:text-primary">
+                          {body}
+                        </a>
+                      ) : (
+                        <Link to={entry.href} className="block hover:text-primary">{body}</Link>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
             </div>
-          )}
-        </Section>
 
-        <Section title="Latest Odds Changes">
-          <div className="divide-y divide-border rounded-lg border border-border bg-card">
-            {oddsChanges.map((o) => (
-              <div key={o.label} className="flex items-center justify-between px-4 py-3">
-                <span className="text-sm text-foreground">{o.label}</span>
-                <span
-                  className={`flex items-center gap-1.5 font-mono text-sm tabular-nums ${
-                    o.up ? 'text-success' : 'text-danger'
-                  }`}
-                >
-                  <span className="text-muted-foreground">{o.from.toFixed(2)}</span>
-                  {o.up ? (
-                    <TrendingUp className="h-3.5 w-3.5" />
-                  ) : (
-                    <TrendingDown className="h-3.5 w-3.5" />
-                  )}
-                  {o.to.toFixed(2)}
-                </span>
-              </div>
-            ))}
-          </div>
-        </Section>
+            <div className="rounded-xl border border-border bg-surface/50 p-4">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                <TrendingUp className="size-3.5" aria-hidden /> Market reaction
+              </p>
+              <ul className="mt-3 space-y-2.5">
+                {MARKET_CATALOG.map(listing => {
+                  const market = markets.get(listing.address)
+                  return (
+                    <li key={listing.slug}>
+                      <Link to={`/markets/${listing.slug}`} className="flex items-center justify-between gap-2 text-sm hover:text-primary">
+                        <span className="min-w-0 truncate">{listing.label}</span>
+                        <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+                          {formatOutcomePrice(market?.yesPrice ?? null)}
+                        </span>
+                      </Link>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
 
-        <Section title="Community Activity">
-          <div className="space-y-3">
-            {posts.map((p) => (
-              <CommunityPostCard key={p.id} post={p} />
-            ))}
-          </div>
-        </Section>
-
-        <Section title="Recent Settlements">
-          <div className="grid grid-cols-1 gap-3">
-            {settlements.map((s) => (
-              <ProofCard key={s.id} settlement={s} />
-            ))}
-          </div>
-        </Section>
+            <div className="rounded-xl border border-border bg-surface/50 p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Where this comes from</p>
+              <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                Headlines are read server-side from the CoinDesk, Cointelegraph and Federal Reserve RSS feeds, so the
+                browser never hits a third-party feed directly. Prices come from PREDICT devnet pools. OrbitFlare supplies
+                RPC and streaming for chain data, not editorial news.
+              </p>
+              <p className="mt-2 text-[11px] text-muted-foreground">
+                {news.live ? 'Refreshes every 5 minutes.' : 'Saved set captured on Dec. 4, 2026.'}
+              </p>
+            </div>
+          </aside>
+        </div>
       </div>
     </PageLayout>
   )

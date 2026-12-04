@@ -9,7 +9,6 @@ import { StatusBadge } from '@/components/shared/status-badge'
 import { StatBar } from './stat-bar'
 import { MatchTimeline } from './match-timeline'
 import { MarketCard } from '@/components/shared/market-card'
-import { MatchPanel } from '@/components/panels/match-panel'
 import { getCompetition, matchStats as mockStats, timeline as mockTimeline, getMarketsForMatch } from '@/mock'
 import { fetchOddsForFixture, fetchScoresForFixture } from '@/services'
 import type { Match, Market, MatchStat, TimelineEvent } from '@/types'
@@ -69,15 +68,8 @@ export function MatchDetail({ match }: { match: Match }) {
   }, [tab])
 
   return (
-    <PageLayout panel={<MatchPanel match={match} />}>
-      <PageHeader
-        breadcrumb={
-          <Link to="/matches" className="flex items-center gap-1 hover:text-foreground">
-            <ChevronLeft className="h-4 w-4" />
-            Matches
-          </Link>
-        }
-      />
+    <PageLayout>
+      <PageHeader />
 
       {/* Scoreboard */}
       <div className="border-b border-border px-4 py-6 sm:px-6">

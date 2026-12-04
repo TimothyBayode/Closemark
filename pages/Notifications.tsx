@@ -3,10 +3,8 @@
 import { useState, useEffect } from 'react'
 import { Loader2, CheckCheck, ShieldCheck, Goal, TrendingUp, MessageCircle, Clock } from 'lucide-react'
 import { PageLayout, PageHeader } from '@/components/layout/page-layout'
-import { ContextPanel, PanelDivider } from '@/components/panels/context-panel'
-import { ProofCard } from '@/components/shared/proof-card'
-import { fetchNotifications, fetchSettlements } from '@/services'
-import type { AppNotification, NotificationType, Settlement } from '@/types'
+import { fetchNotifications } from '@/services'
+import type { AppNotification, NotificationType } from '@/types'
 import { cn } from '@/lib/utils'
 
 const iconMap: Record<NotificationType, React.ReactNode> = {
@@ -19,18 +17,11 @@ const iconMap: Record<NotificationType, React.ReactNode> = {
 
 export default function NotificationsPage() {
   const [notifications, setNotifications] = useState<AppNotification[]>([])
-  const [settlements, setSettlements] = useState<Settlement[]>([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    Promise.all([
-      fetchNotifications(),
-      fetchSettlements(),
-    ])
-      .then(([n, s]) => {
-        setNotifications(n)
-        setSettlements(s)
-      })
+    fetchNotifications()
+      .then(setNotifications)
       .catch(() => {})
       .finally(() => setLoading(false))
   }, [])
@@ -38,10 +29,8 @@ export default function NotificationsPage() {
   const unread = notifications.filter((n) => !n.read).length
 
   return (
-    <PageLayout panel={<SettlementsPanel settlements={settlements} />}>
+    <PageLayout>
       <PageHeader
-        breadcrumb={<span>My GoalScape</span>}
-        title="Notifications"
         actions={
           unread > 0 ? (
             <button className="flex items-center gap-1.5 text-xs text-primary hover:text-primary/80">
@@ -81,23 +70,5 @@ export default function NotificationsPage() {
         )}
       </div>
     </PageLayout>
-  )
-}
-
-function SettlementsPanel({ settlements }: { settlements: Settlement[] }) {
-  return (
-    <ContextPanel title="Recent Settlements">
-      {settlements.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No settlements yet.</p>
-      ) : (
-        <div className="space-y-3">
-          {settlements.map((s) => (
-            <ProofCard key={s.id} settlement={s} />
-          ))}
-        </div>
-      )}
-      <PanelDivider />
-      <button className="text-xs text-primary hover:text-primary/80">View all settlements</button>
-    </ContextPanel>
   )
 }

@@ -60,7 +60,7 @@ export default function SettingsPage() {
 
   return (
     <PageLayout>
-      <PageHeader breadcrumb={<span>System</span>} title="Settings" />
+      <PageHeader />
 
       <div className="mx-auto max-w-2xl px-6 py-6">
         <Section title="Wallet">

@@ -1,9 +1,8 @@
 'use client'
 
 import { useState, useRef } from 'react'
-import { Pencil, Users, Copy, Check, X } from 'lucide-react'
+import { Pencil, Users, X } from 'lucide-react'
 import { PageLayout, PageHeader, TabBar } from '@/components/layout/page-layout'
-import { ContextPanel, PanelDivider } from '@/components/panels/context-panel'
 import { StatCard } from '@/components/shared/stat-card'
 import { PredictionCard } from '@/components/shared/prediction-card'
 import { CommunityPostCard } from '@/components/shared/community-post'
@@ -46,8 +45,8 @@ export default function ProfilePage() {
   const otherUsers = users.filter((u) => u.id !== currentUser.id)
 
   return (
-    <PageLayout panel={<ProfilePanel />}>
-      <PageHeader breadcrumb={<span>My GoalScape</span>} title="Profile" />
+    <PageLayout>
+      <PageHeader />
 
       <div className="border-b border-border px-6 py-6">
         <div className="flex items-center gap-4">
@@ -428,56 +427,5 @@ function UserListModal({
         </button>
       </div>
     </div>
-  )
-}
-
-function ProfilePanel() {
-  const u = currentUser
-  const [copied, setCopied] = useState(false)
-  const WALLET = '7xKX…9fQ2'
-
-  const copy = async () => {
-    await navigator.clipboard.writeText('7xKX9fQ2abc123xyz456def789ghi')
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
-  }
-
-  return (
-    <ContextPanel title="Wallet & Identity">
-      <div className="rounded-lg border border-border bg-card p-4">
-        <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Connected Wallet</p>
-        <div className="mt-1 flex items-center gap-1.5">
-          <span className="truncate font-mono text-sm text-foreground">{WALLET}</span>
-          <button
-            type="button"
-            onClick={copy}
-            className="shrink-0 transition-colors hover:text-foreground"
-            aria-label="Copy wallet address"
-          >
-            {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
-          </button>
-        </div>
-      </div>
-
-      <PanelDivider />
-
-      <h3 className="mb-3 text-sm font-medium text-foreground">Badges</h3>
-      <div className="flex flex-wrap gap-2">
-        {['Top 1% ROI', `${u.winStreak}-win streak`, 'Early Adopter', 'Verified'].map((b) => (
-          <span
-            key={b}
-            className="rounded-md border border-border bg-muted px-2 py-1 text-[11px] text-foreground"
-          >
-            {b}
-          </span>
-        ))}
-      </div>
-
-      <PanelDivider />
-
-      <p className="text-[11px] leading-relaxed text-muted-foreground">
-        Member since Jan 2026 · All stats derived from on-chain settled positions.
-      </p>
-    </ContextPanel>
   )
 }

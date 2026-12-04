@@ -7,7 +7,6 @@ import { Connection, PublicKey, SystemProgram } from '@solana/web3.js'
 const DEVNET_GENESIS = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
 const PROGRAM = new PublicKey('GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y')
 const COLLATERAL = new PublicKey('3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ')
-const FED_MARKET = new PublicKey('4agFD9gMMkMZQxnJQZY5LSf5wyzgQgisG3Eanj1J4Qeq')
 const COMMITMENT = 'confirmed'
 const BASIS_POINTS = 10_000n
 const SLIPPAGE_BPS = 100n
@@ -18,12 +17,13 @@ export type Outcome = 'yes' | 'no'
 export type OrderAction = 'buy' | 'sell'
 export type PredictWallet = ConstructorParameters<typeof AnchorProvider>[1]
 
-export interface FedMarket {
+export interface PredictMarket {
+  address: string
   slot: number
   observedAt: number
   checkedAt: number
   closesAt: number
-  status: 'open' | 'closed' | 'resolved'
+  status: 'scheduled' | 'open' | 'closed' | 'resolved'
   winner: Outcome | null
   yesPrice: number | null
   reserves: Record<Outcome, number>
@@ -39,6 +39,9 @@ export interface SpotBalances {
 }
 
 export interface SpotQuote {
+  marketAddress: string
+  action: OrderAction
+  side: Outcome
   direction: SwapDirection
   amount: bigint
   output: bigint
@@ -69,25 +72,43 @@ const readonlyClient = clientFor({
   async signAllTransactions() { throw new Error('Connect a wallet to sign.') },
 })
 
-export const FED_MARKET_EXPLORER = `https://explorer.solana.com/address/${FED_MARKET}?cluster=devnet`
+export function marketExplorer(address: string) {
+  return `https://explorer.solana.com/address/${address}?cluster=devnet`
+}
 
 export function swapExplorer(signature: string) {
   return `https://explorer.solana.com/tx/${signature}?cluster=devnet`
 }
 
-export async function readFedMarket(): Promise<FedMarket> {
+export async function readPredictMarkets(addresses: readonly string[]): Promise<ReadonlyMap<string, PredictMarket>> {
   await verifyDevnet()
-  const { context, value } = await connection.getAccountInfoAndContext(FED_MARKET, COMMITMENT)
-  if (!value?.owner.equals(PROGRAM)) throw new Error('The PREDICT Fed market is unavailable on devnet.')
-  const market = readonlyClient.program.coder.accounts.decode<MarketAccount>('market', value.data)
-  if (!market.collateralMint.equals(COLLATERAL)) throw new Error('The market is not using devnet mUSDC.')
+  const { context, value } = await connection.getMultipleAccountsInfoAndContext(
+    addresses.map(address => new PublicKey(address)), COMMITMENT,
+  )
   const blockTime = await connection.getBlockTime(context.slot)
   if (blockTime === null) throw new Error('The confirmed block timestamp is unavailable. Refresh the market to try again.')
 
+  const checkedAt = Date.now()
+  const snapshots = new Map<string, PredictMarket>()
+  for (const [index, info] of value.entries()) {
+    if (!info?.owner.equals(PROGRAM)) continue
+    try {
+      const market = readonlyClient.program.coder.accounts.decode<MarketAccount>('market', info.data)
+      if (!market.collateralMint.equals(COLLATERAL)) continue
+      const address = addresses[index]
+      snapshots.set(address, marketSnapshot(address, market, blockTime, context.slot, checkedAt))
+    } catch {
+      // An unavailable pool shouldn't block the other markets in the same batch.
+    }
+  }
+  return snapshots
+}
+
+function marketSnapshot(address: string, market: MarketAccount, blockTime: number, slot: number, checkedAt: number): PredictMarket {
   const closesAt = market.endTs.toNumber()
   const lastAccrual = market.lastAccrualTs.toNumber()
   const now = Math.max(blockTime, lastAccrual)
-  const status = market.resolved ? 'resolved' : now >= market.startTs.toNumber() && now < closesAt ? 'open' : 'closed'
+  const status = market.resolved ? 'resolved' : now < market.startTs.toNumber() ? 'scheduled' : now < closesAt ? 'open' : 'closed'
   const winner = market.winningSide === 1 ? 'yes' : market.winningSide === 2 ? 'no' : null
   // Stored reserves and effective liquidity must be measured at the same time. See PREDICT's quote helpers.
   const liquidity = i80f48ToNumber(market.lZero) * Math.sqrt(Math.max(closesAt - now, 1))
@@ -99,7 +120,7 @@ export async function readFedMarket(): Promise<FedMarket> {
   }
 
   return {
-    slot: context.slot, checkedAt: Date.now(), observedAt: blockTime * 1000, closesAt: closesAt * 1000,
+    address, slot, checkedAt, observedAt: blockTime * 1000, closesAt: closesAt * 1000,
     status, winner, yesPrice: winner ? Number(winner === 'yes') : mark, reserves, liquidity,
     mints: { yes: market.yesMint, no: market.noMint },
   }
@@ -119,7 +140,7 @@ export function formatTokenAmount(amount: bigint) {
   return sign + [String(absolute / TOKEN_SCALE), fraction].filter(Boolean).join('.')
 }
 
-export function quoteSpot(market: FedMarket, action: OrderAction, side: Outcome, amount: bigint): SpotQuote {
+export function quoteSpot(market: PredictMarket, action: OrderAction, side: Outcome, amount: bigint): SpotQuote {
   if (market.status !== 'open' || market.liquidity <= 0) throw new Error('The AMM is not accepting trades.')
   if (amount <= 0n || amount > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Enter a valid amount for this trade.')
 
@@ -148,7 +169,7 @@ export function quoteSpot(market: FedMarket, action: OrderAction, side: Outcome,
 
   const minimum = output * (BASIS_POINTS - SLIPPAGE_BPS) / BASIS_POINTS
   if (minimum <= 0n) throw new Error('This amount is too small for an executable quote.')
-  return { direction, amount, output, fee, minimum }
+  return { marketAddress: market.address, action, side, direction, amount, output, fee, minimum }
 }
 
 function toTokenUnits(value: number): bigint {
@@ -157,7 +178,7 @@ function toTokenUnits(value: number): bigint {
   return BigInt(Math.max(0, amount))
 }
 
-export async function readSpotBalances(owner: PublicKey, market: FedMarket): Promise<SpotBalances> {
+export async function readSpotBalances(owner: PublicKey, market: PredictMarket): Promise<SpotBalances> {
   await verifyDevnet()
   const addresses = [COLLATERAL, market.mints.yes, market.mints.no].map(mint => getAssociatedTokenAddressSync(mint, owner))
   const [wallet, ...tokenAccounts] = await connection.getMultipleAccountsInfo([owner, ...addresses], COMMITMENT)
@@ -165,8 +186,10 @@ export async function readSpotBalances(owner: PublicKey, market: FedMarket): Pro
   return { sol: wallet?.lamports ?? 0, musdc, yes, no }
 }
 
-export async function submitSpotTrade(wallet: PredictWallet, action: OrderAction, side: Outcome, displayed: SpotQuote) {
-  const market = await readFedMarket()
+export async function submitSpotTrade(wallet: PredictWallet, displayed: SpotQuote) {
+  const { marketAddress, action, side } = displayed
+  const market = (await readPredictMarkets([marketAddress])).get(marketAddress)
+  if (!market) throw new Error('This PREDICT market is unavailable on devnet.')
   const current = quoteSpot(market, action, side, displayed.amount)
   if (current.output < displayed.minimum) throw new Error('The quote moved. Refresh and review the updated price.')
   const balances = await readSpotBalances(wallet.publicKey, market)
@@ -174,5 +197,5 @@ export async function submitSpotTrade(wallet: PredictWallet, action: OrderAction
   if (balances[action === 'buy' ? 'musdc' : side] < displayed.amount) throw new Error('The wallet balance is too low for this trade.')
 
   // Keep the approved minimum from the ticket on-chain even if the reference changes before signing.
-  return clientFor(wallet).send.swap(FED_MARKET, current.direction, Number(current.amount), Number(displayed.minimum))
+  return clientFor(wallet).send.swap(new PublicKey(marketAddress), current.direction, Number(current.amount), Number(displayed.minimum))
 }

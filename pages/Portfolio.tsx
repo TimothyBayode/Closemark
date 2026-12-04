@@ -3,7 +3,6 @@
 import { useState, useEffect } from 'react'
 import { Loader2 } from 'lucide-react'
 import { PageLayout, PageHeader, TabBar } from '@/components/layout/page-layout'
-import { PortfolioPanel } from '@/components/panels/portfolio-panel'
 import { Section } from '@/components/shared/section'
 import { StatCard } from '@/components/shared/stat-card'
 import { PredictionCard } from '@/components/shared/prediction-card'
@@ -38,8 +37,8 @@ export default function PortfolioPage() {
   const filtered = predictions.filter(filterMap[tab])
 
   return (
-    <PageLayout panel={<PortfolioPanel />}>
-      <PageHeader breadcrumb={<span>My GoalScape</span>} title="Portfolio" />
+    <PageLayout>
+      <PageHeader />
 
       <TabBar tabs={TABS} active={tab} onSelect={setTab} className="mt-2" />
 

@@ -13,8 +13,8 @@ interface SuggestionGroup {
   items: { label: string; href: string; detail?: string }[]
 }
 
-export function SearchModal({ onClose }: { onClose: () => void }) {
-  const [query, setQuery] = useState('')
+export function SearchModal({ onClose, initialQuery = '' }: { onClose: () => void; initialQuery?: string }) {
+  const [query, setQuery] = useState(initialQuery)
   const inputRef = useRef<HTMLInputElement>(null)
   const navigate = useNavigate()
 

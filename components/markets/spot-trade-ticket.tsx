@@ -5,11 +5,11 @@ import { Button } from '@/components/ui/button'
 import { useDevnetWallet, walletSigner } from '@/hooks/use-devnet-wallet'
 import {
   formatTokenAmount, parseTokenAmount, quoteSpot, QUOTE_LIFETIME_MS, readSpotBalances, submitSpotTrade, swapExplorer,
-  type FedMarket, type OrderAction, type Outcome, type SpotBalances,
+  type PredictMarket, type OrderAction, type Outcome, type SpotBalances,
 } from '@/lib/predict-market'
 import { cn } from '@/lib/utils'
 
-export function SpotTradeTicket({ market, refreshMarket }: { market: FedMarket | null; refreshMarket: () => Promise<void> }) {
+export function SpotTradeTicket({ market, refreshMarket }: { market: PredictMarket | null; refreshMarket: () => Promise<void> }) {
   const wallet = useDevnetWallet()
   const address = wallet.connected?.account.address
   const [action, setAction] = useState<OrderAction>('buy')
@@ -61,7 +61,7 @@ export function SpotTradeTicket({ market, refreshMarket }: { market: FedMarket |
     setResult(null)
     try {
       if (Date.now() - market.checkedAt > QUOTE_LIFETIME_MS) throw new Error('The quote expired. Review the refreshed price.')
-      const signature = await submitSpotTrade(walletSigner(provider, signerAccount), action, side, quote)
+      const signature = await submitSpotTrade(walletSigner(provider, signerAccount), quote)
       setResult({ signature, label })
     } catch (error) {
       setTradeError(error instanceof Error ? error.message.split('\n')[0] : 'The swap could not be confirmed.')
