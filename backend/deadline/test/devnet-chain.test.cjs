@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { ACCOUNT_SIZE, AccountLayout, MintLayout, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } = require('@solana/spl-token')
-const { Keypair, PublicKey, SystemProgram } = require('@solana/web3.js')
+const { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, SystemProgram } = require('@solana/web3.js')
 const { COLLATERAL, FED_POOL, POSITION_LEN, PREDICT_PROGRAM } = require('../../../scripts/lib/deadline.cjs')
 const draft = require('../fed-series.devnet.draft.json')
 const { createDevnetReader, createDevnetExecutor } = require('../devnet-chain.cjs')
@@ -10,6 +10,7 @@ const { createApprovedConfig } = require('./fixture.cjs')
 
 const program = new PublicKey(draft.escrowProgram)
 const loader = new PublicKey('BPFLoaderUpgradeab1e11111111111111111111111')
+const sysvar = new PublicKey('Sysvar1111111111111111111111111111111111111')
 const pubkey = () => Keypair.generate().publicKey
 const info = (owner, data, executable = false, lamports = 1) => ({ owner, data, executable, lamports, rentEpoch: 0 })
 
@@ -51,18 +52,21 @@ function mockRpc() {
   const blockhash = pubkey().toBase58()
   const time = 1_800_000_000
   const calls = []
+  const clock = Buffer.alloc(40)
+  clock.writeBigInt64LE(BigInt(time), 32)
   const state = {
     genesis: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
     identity: [info(loader, Buffer.alloc(36), true), info(loader, Buffer.alloc(36), true), mintInfo()],
     market: marketInfo(time), slot: 1_200,
     funding: [info(SystemProgram.programId, Buffer.alloc(0), false, 12_000_000), tokenInfo(maker, 9_007_199_254_740_993n), tokenInfo(trader, 7n)],
-    statuses: [], root: { blockHeight: 100, absoluteSlot: 1_100 }, position: null,
+    statuses: [], root: { blockHeight: 100, absoluteSlot: 1_100 }, position: null, clock: info(sysvar, clock),
   }
   const response = value => ({ context: { slot: state.slot }, value })
   const connection = {
     commitment: 'confirmed', getGenesisHash: async () => state.genesis,
     getMultipleAccountsInfoAndContext: async (keys, options) => {
       calls.push({ type: 'accounts', keys, options })
+      if (keys.at(-1).equals(SYSVAR_CLOCK_PUBKEY)) return response([state.position, state.clock])
       return keys[0].equals(program)
         ? { context: { slot: 1_000 }, value: state.identity }
         : response(state.funding.slice(0, keys.length))
@@ -179,6 +183,27 @@ test('transaction estimates use confirmed blockhash and fee reads and the two re
   assert.equal(latest.lastValidBlockHeight, 150)
   assert.equal(await chain.isBlockhashValid(latest.blockhash), true)
   assert.equal(await chain.getFee({}), 15_000n)
+})
+
+test('position reads bind the escrow and Clock sysvar to the same finalized bank', async () => {
+  const rpc = mockRpc()
+  const chain = await rpc.chain()
+  const position = new PublicKey(rpc.fill.positionAddress)
+  rpc.state.position = info(program, Buffer.alloc(POSITION_LEN))
+  // A newly initialized reader's confirmed identity slot can be ahead of the
+  // finalized bank. A receipt verification supplies its own slot floor.
+  rpc.state.slot = 990
+  assert.deepEqual(await chain.readEscrows([position]), { slot: 990, chainTime: rpc.time, accounts: [rpc.state.position] })
+  assert.deepEqual(rpc.calls.at(-1), { type: 'accounts', keys: [position, SYSVAR_CLOCK_PUBKEY],
+    options: { commitment: 'finalized', minContextSlot: 0 } })
+  await assert.rejects(chain.readEscrows([position], { minContextSlot: 991 }), /stale or invalid slot/)
+  await assert.rejects(chain.readEscrows([position], { commitment: 'confirmed' }), /stale or invalid slot/)
+  rpc.state.slot = 1_001
+  assert.equal((await chain.readEscrows([position], { commitment: 'confirmed' })).chainTime, rpc.time)
+  rpc.state.clock = info(SystemProgram.programId, Buffer.alloc(40))
+  await assert.rejects(chain.readEscrows([position]), /Clock sysvar/)
+  rpc.state.clock = info(sysvar, Buffer.alloc(40))
+  await assert.rejects(chain.readEscrows([position]), /invalid chain time/)
 })
 
 test('confirmation reads the account at or after the landing slot and only finalized errors are terminal', async () => {

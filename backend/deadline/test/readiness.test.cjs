@@ -170,6 +170,15 @@ test('a valid but too wide pricing policy cannot pass preflight', async () => {
   assert.ok(codes(await assess(input)).includes('PRICING_UNAVAILABLE'))
 })
 
+test('preflight rejects an observation policy the Fed resolver cannot execute', async () => {
+  for (const patch of [{ sampleIntervalSeconds: 20 }, { minObservations: 1 }, { maxCoverageGapSeconds: 60 },
+    { minReserveBaseUnits: '4999999' }, { minReserveBaseUnits: '9007199254740992' }]) {
+    const input = candidate()
+    Object.assign(input.source.settlement, patch)
+    assert.ok(codes(await assess(input)).includes('OBSERVATION_POLICY_INVALID'), JSON.stringify(patch))
+  }
+})
+
 test('maker funding must cover the full reservation cap and the rent plus fee for one open', async () => {
   const input = candidate()
   input.funds.makerCollateral -= 1n

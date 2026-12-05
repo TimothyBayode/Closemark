@@ -10,7 +10,7 @@ const { Keypair, Transaction } = require('@solana/web3.js')
 const { COLLATERAL, ONE_USDC, decodePosition } = require('../../../scripts/lib/deadline.cjs')
 const { apiClient, runAcceptance, validateQuote } = require('../accept-devnet.cjs')
 const { createAdmission } = require('../admission.cjs')
-const { listenPilot } = require('../pilot.cjs')
+const { listenPilot, pilotAdmission } = require('../pilot.cjs')
 const { loadApprovedSeries } = require('../series.cjs')
 const { createDeadlineService } = require('../service.cjs')
 const { openQuoteStore } = require('../store.cjs')
@@ -106,8 +106,8 @@ const origin = 'https://closemark.test'
 const clientIp = '192.0.2.1'
 const token = 'fake_pilot_token_used_for_local_testing_only'
 
-async function publicServer(t, pilot, service = createDeadlineService(pilot)) {
-  const server = await listenPilot(service, { token, port: 0, admission: createAdmission({ origin, now: pilot.now }) })
+async function publicServer(t, pilot, service = createDeadlineService(pilot), walletAllowlist) {
+  const server = await listenPilot(service, { token, port: 0, admission: createAdmission({ origin, walletAllowlist, now: pilot.now }) })
   t.after(() => new Promise(resolve => server.close(resolve)))
   const endpoint = `http://127.0.0.1:${server.address().port}`
   const proxyFetch = (url, options) => fetch(`${endpoint}${new URL(url).pathname}`, { ...options, headers: { origin,
@@ -204,7 +204,38 @@ test('public wallet and trusted-IP quote limits reject before the maker checks f
   assert.equal((await call('/quotes', cRequest, c)).status, 201, 'Rate limits reset in the next minute')
 })
 
-test('acceptance through the public API verifies two finalized receipts and a lost-response replay', async t => {
+test('pilot wallet mode requires explicit admission scope; only authorized wallets can request fills or prepare payout transactions', async t => {
+  const pilot = setup(t)
+  const tester = pilot.wallet()
+  const observer = pilot.wallet()
+  const wallet = String(tester.publicKey)
+  const outsider = String(observer.publicKey)
+  assert.throws(() => pilotAdmission({ origin }), /Choose --allow-wallet/)
+  assert.throws(() => pilotAdmission({ origin, wallets: [wallet], publicWallets: true }), /not both/)
+  assert.throws(() => pilotAdmission({ wallets: [wallet] }), /require --public-origin/)
+  assert.throws(() => pilotAdmission({ origin, wallets: ['not-a-public-wallet'] }), /valid public wallet/)
+  assert.ok(pilotAdmission({ origin, wallets: [wallet] }))
+  assert.ok(pilotAdmission({ origin, publicWallets: true }))
+
+  const { call } = await publicServer(t, pilot, undefined, [wallet])
+  assert.equal((await call('/auth/challenge', { trader: outsider })).body.error.code, 'WALLET_NOT_ALLOWED')
+  const { body: challenge } = await call('/auth/challenge', { trader: wallet })
+  const { body: session } = await call('/auth/session', { challengeId: challenge.challengeId, signatureBase64: signMessage(challenge.messageBase64, tester) })
+  const auth = { authorization: `Bearer ${session.token}` }
+  const quote = await call('/quotes', { seriesId: pilot.config.seriesId, trader: wallet, side: 'long', quantity: '1' }, auth)
+  assert.equal(quote.status, 201)
+  const path = `/positions/${quote.body.positionAddress}/refund-transaction`
+  assert.equal((await call(path, { wallet })).body.error.code, 'WALLET_AUTH_REQUIRED')
+  assert.equal((await call(path, { wallet: outsider }, auth)).body.error.code, 'WALLET_MISMATCH')
+  assert.equal((await call(path, { wallet }, auth)).body.error.code, 'POSITION_NOT_FOUND')
+  assert.equal(pilot.state.attempts.length, 0)
+})
+
+test('one-sided acceptance refuses invalid scope before using the API', async () => {
+  await assert.rejects(runAcceptance({ side: 'invalid' }), /Choose --side/)
+})
+
+async function exerciseAcceptance(t, side) {
   const pilot = setup(t)
   const terms = loadApprovedSeries(pilot.config)
   const trader = pilot.wallet()
@@ -248,11 +279,12 @@ test('acceptance through the public API verifies two finalized receipts and a lo
     return response
   }
   const api = apiClient({ origin, fetcher, now: pilot.now })
-  const result = await runAcceptance({ terms, trader, api, chain: pilot.chain, connection, now: pilot.now, progress: () => {} })
+  const result = await runAcceptance({ terms, trader, api, chain: pilot.chain, connection, side, now: pilot.now, progress: () => {} })
   assert.ok(lostResponse)
-  assert.deepEqual(result.fills.map(item => item.side), ['long', 'short'])
-  assert.equal(pilot.state.attempts.length, 2, 'Both POST replays return the same fill without another send')
-  assert.equal(new Set(result.fills.map(fill => fill.positionAddress)).size, 2)
+  const sides = side === 'both' ? ['long', 'short'] : [side]
+  assert.deepEqual(result.fills.map(item => item.side), sides)
+  assert.equal(pilot.state.attempts.length, sides.length, 'POST replays return the same fill without another send')
+  assert.equal(new Set(result.fills.map(fill => fill.positionAddress)).size, sides.length)
   for (const fill of result.fills) {
     assert.ok(receipts.has(fill.transactionSignature))
     assert.equal(fill.vaultCreditBaseUnits, String(ONE_USDC))
@@ -265,5 +297,8 @@ test('acceptance through the public API verifies two finalized receipts and a lo
   quote.transactionBase64 = altered.serialize({ requireAllSignatures: false }).toString('base64')
   const { positionRent } = await pilot.chain.getRent()
   assert.throws(() => validateQuote(quote, { terms, trader: trader.publicKey, side: 'long', positionRent, now: pilot.now() }), /different from the approved escrow open/)
-  assert.equal(pilot.state.attempts.length, 2)
-})
+  assert.equal(pilot.state.attempts.length, sides.length)
+}
+
+test('acceptance through the wallet API verifies both finalized receipts and a lost-response replay', t => exerciseAcceptance(t, 'both'))
+test('Short-only acceptance does not open a Long', t => exerciseAcceptance(t, 'short'))

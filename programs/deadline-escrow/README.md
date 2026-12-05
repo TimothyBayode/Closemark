@@ -2,13 +2,13 @@
 
 Two wallets co-sign a match on Solana, locking complementary amounts of devnet mUSDC in one transaction. Each contract is backed by exactly 1 mUSDC. If the match price is 60¢ and the settlement mark is 52¢, the long receives 52¢ per contract and the short receives 48¢. The underlying PREDICT outcome market stays open through the deadline window.
 
-The two-wallet command below is a protocol test. Closemark's public trading flow will supply the opposite side from available liquidity when a trader opens a position.
+The two-wallet command below is a protocol test. Closemark's wallet-authenticated pilot supplies the opposite side from a funded maker. For positions opened by that API, use the [independent resolver and payout commands](../../backend/deadline/integration-guide.md#independent-resolver-and-payouts), not the legacy two-wallet command.
 
 See the [Fed devnet quote/fill API](../../backend/deadline/quote-fill-api.md) for the local pilot, proposed public flow and series terms.
 
 ## Build and test
 
-Use Node 24 and Agave 4.4.2 with `cargo-build-sbf` on a host supported by LiteSVM. The local suite runs the compiled program for the protocol tests and for backend-generated long and short fills. The latter verify one trader signature per fill, maker-funded rent and fees, both token debits and the vault credit, and retry after a lost response. No devnet RPC or wallet is required.
+Use Node 24 and Agave 4.4.2 with `cargo-build-sbf` on a host supported by LiteSVM. The local suite runs the compiled program for the protocol tests and for backend-generated long and short fills. It verifies one trader signature per fill, maker-funded rent and fees, both token debits and the vault credit, and retry after a lost response. It then settles one fill with a separate resolver, refunds the other through a fee payer who is not a participant, and executes each wallet-built claim against SPL Token. Both vaults end at zero. No devnet RPC or wallet is required.
 
 ```sh
 npm ci

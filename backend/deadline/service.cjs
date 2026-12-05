@@ -5,6 +5,7 @@ const { DeadlineError } = require('./errors.cjs')
 const { address, walletAddress, uint, isSecond, loadSeries } = require('./series.cjs')
 const { hasPricingState, predictEntry } = require('./pricing.cjs')
 const { buildOpen, verifiedTraderTransaction, signFill, matchesPosition } = require('./transactions.cjs')
+const { createPositionService } = require('./positions.cjs')
 
 const min = (a, b) => a < b ? a : b
 const remaining = (amount, used) => amount > used ? amount - used : 0n
@@ -29,9 +30,10 @@ function fillView({ quote, status, transactionSignature, error }) {
   return { quoteId: quote.quoteId, positionAddress: quote.positionAddress, status, transactionSignature, error }
 }
 
-function createDeadlineService({ config: source, maker, chain, store, now = () => Math.floor(Date.now() / 1000) }) {
+function createDeadlineService({ config: source, maker, chain, store, readEvidence, now = () => Math.floor(Date.now() / 1000) }) {
+  const terms = loadSeries(source, maker)
   const { config, program, reference, resolver, maxQuantity, reservationCap, minReserve, prices, makerBuffer,
-    maxReferenceAge, binding } = loadSeries(source, maker)
+    maxReferenceAge, binding } = terms
   const fixture = config.status === 'fixture'
   const pilot = config.status === 'approved'
   if (fixture && (chain?.kind !== 'fixture' || !store)) throw new TypeError('Expected an offline chain fixture and a quote store')
@@ -326,7 +328,8 @@ function createDeadlineService({ config: source, maker, chain, store, now = () =
     return fillView(record.status === 'pending' ? (await reconcile(record)).record : record)
   }
 
-  return { getSeries: exclusive(getSeries), quote: exclusive(quote), fill: exclusive(fill), getFill: exclusive(getFill) }
+  return { getSeries: exclusive(getSeries), quote: exclusive(quote), fill: exclusive(fill), getFill: exclusive(getFill),
+    ...createPositionService({ terms, chain, readEvidence }) }
 }
 
 module.exports = { createDeadlineService }

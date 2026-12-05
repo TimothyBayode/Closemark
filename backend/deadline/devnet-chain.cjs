@@ -1,10 +1,11 @@
 const { ACCOUNT_SIZE, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync, unpackAccount, unpackMint } = require('@solana/spl-token')
-const { Connection, PublicKey, SystemProgram } = require('@solana/web3.js')
+const { Connection, PublicKey, SYSVAR_CLOCK_PUBKEY, SystemProgram } = require('@solana/web3.js')
 const { COLLATERAL, ONE_USDC, POSITION_LEN, PREDICT_PROGRAM } = require('../../scripts/lib/deadline.cjs')
 const { COMMITMENT, assertDevnet, predictReader, readPredictMarket } = require('../../scripts/lib/devnet.cjs')
 const { isSecond, loadSeriesIdentity, loadApprovedSeries } = require('./series.cjs')
 
 const LOADER = new PublicKey('BPFLoaderUpgradeab1e11111111111111111111111')
+const SYSVAR = new PublicKey('Sysvar1111111111111111111111111111111111111')
 const FINALIZED = 'finalized'
 
 class DevnetReadError extends Error {}
@@ -102,6 +103,23 @@ async function createDevnetChain({ config, program, reference }, connection, exe
     return value === null ? null : asAmount(value)
   }
 
+  async function readEscrows(positions, { commitment = FINALIZED, minContextSlot = 0 } = {}) {
+    if (commitment !== FINALIZED && commitment !== COMMITMENT) throw new DevnetReadError('Invalid escrow commitment')
+    const min = Math.max(requireSlot(minContextSlot), commitment === COMMITMENT ? identitySlot : 0)
+    const { context, value } = await connection.getMultipleAccountsInfoAndContext([...positions, SYSVAR_CLOCK_PUBKEY],
+      { commitment, minContextSlot: min })
+    const slot = requireSlot(context.slot, min)
+    const clock = value.at(-1)
+    // Use the same bank's Clock that governs settle/refund, not the device's
+    // clock or a getBlockTime estimate for a different slot.
+    if (value.length !== positions.length + 1 || !clock?.owner.equals(SYSVAR) || clock.executable || clock.data.length !== 40) {
+      throw new DevnetReadError('RPC did not return a valid Clock sysvar')
+    }
+    const chainTime = Number(clock.data.readBigInt64LE(32))
+    if (!isSecond(chainTime)) throw new DevnetReadError('RPC returned an invalid chain time')
+    return { slot, chainTime, accounts: value.slice(0, -1) }
+  }
+
   async function inspectFill({ signature, positionAddress, lastValidBlockHeight }) {
     const positionKey = new PublicKey(positionAddress)
     requireSlot(lastValidBlockHeight, 1)
@@ -148,7 +166,7 @@ async function createDevnetChain({ config, program, reference }, connection, exe
     return { signatureStatus: 'missing', ...observed, blockhashExpired: expiredAtSlot !== null && !observed.position?.owner.equals(program) }
   }
 
-  const reads = { identitySlot, readMarket, readFunding, getRent, getLatestBlockhash, isBlockhashValid, getFee, inspectFill }
+  const reads = { identitySlot, readMarket, readFunding, getRent, getLatestBlockhash, isBlockhashValid, getFee, readEscrows, inspectFill }
   if (!execute) return Object.freeze({ kind: 'devnet-readonly', ...reads })
 
   async function send(bytes, expectedSignature) {

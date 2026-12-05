@@ -1,12 +1,12 @@
 # Fed deadline future: devnet quote/fill API
 
-For review with Timothy. The handler supports an offline fixture, a read-only devnet draft preview, and an explicitly enabled devnet pilot with optional public wallet access through a trusted proxy. No series is approved in the repo, and the API is not publicly deployed or wired to the frontend. PREDICT supplies the YES reference price; the Closemark escrow locks separate mUSDC from the trader and maker.
+For review with Timothy. The handler supports an offline fixture, a read-only devnet draft preview, and an explicitly enabled devnet pilot with wallet access through a trusted proxy. No series is approved in the repo, and the API is not publicly deployed or wired to the frontend. PREDICT supplies the YES reference price; the Closemark escrow locks separate mUSDC from the trader and maker. See the [integration and acceptance guide](integration-guide.md) for staging, browser wiring and the independent resolver runbook.
 
 ## Series terms to approve
 
 The [draft config](fed-series.devnet.draft.json) pins the Fed pool, deployed escrow and devnet mUSDC mint. Proposed defaults: five-minute observation, 90-second refund grace, 30-second quotes, at most 10 contracts per quote and 10 mUSDC in total outstanding maker reservations. The pilot will not quote more than 10 contracts at a time. The maker takes the other side and pays transaction fees and rent.
 
-- Set `cutoff < start < end < refundAfter` in Unix seconds (UTC), with `end - start = 300` and `refundAfter - end = 90` if the proposed durations are accepted. The Dec. 4 UI preview is not an executable schedule.
+- Set `cutoff < start < end < refundAfter` in Unix seconds (UTC). Fed v1 requires a 300-second window, 90-second grace, 15-second sampling, at least two contributing observations, at most 40 seconds of coverage gap and a minimum reserve of at least five tokens (five million base units). The Dec. 4 UI preview is not an executable schedule.
 - Confirm funded maker and independent resolver public addresses, plus the maker pricing policy and funded limits. The resolver must not be the maker or trader. Agree on how the resolver will collect and attest to the observation window before piloting a payout. Keep keys and RPC secrets server-side and outside the repo.
 - A draft or incomplete config cannot issue quotes. Before opening a series, verify the RPC's devnet genesis, the program and mint, and that the PREDICT pool is open and ends **after** `end`.
 
@@ -14,12 +14,16 @@ The [draft config](fed-series.devnet.draft.json) pins the Fed pool, deployed esc
 
 | Endpoint | Request → response |
 | --- | --- |
-| `GET /api/v1/deadline/series/:seriesId` | `200 Series`; availability is indicative and is zero unless quoting is open. A specific size is only guaranteed by a firm quote. |
-| `POST /api/v1/deadline/auth/challenge` | Public mode: `{ trader }` → `201 WalletChallenge`. |
-| `POST /api/v1/deadline/auth/session` | Public mode: `{ challengeId, signatureBase64 }` → `201 WalletSession`. |
+| `GET /api/v1/deadline/series/:seriesId` | `200 Series`; availability is indicative and is zero unless quoting is open. Request a firm quote for a specific size. |
+| `POST /api/v1/deadline/auth/challenge` | Wallet mode: `{ trader }` → `201 WalletChallenge`. |
+| `POST /api/v1/deadline/auth/session` | Wallet mode: `{ challengeId, signatureBase64 }` → `201 WalletSession`. |
 | `POST /api/v1/deadline/quotes` | `{ seriesId, trader, side, quantity }` → `201 Quote`. `side` is the trader's side. |
 | `POST /api/v1/deadline/quotes/:quoteId/fill` | `{ signedTransactionBase64 }` → `202 Fill` if pending, `200 Fill` if terminal. Retry with the same quote ID and signed payload. |
 | `GET /api/v1/deadline/quotes/:quoteId/fill` | `200 Fill` for an accepted submission; `404` if none exists for that wallet. Poll this after a submission timeout. |
+| `GET /api/v1/deadline/positions/:positionAddress` | `200 Position` as of a finalized bank; supply the position address from the fill. Applies after entry closes. |
+| `GET /api/v1/deadline/positions/:positionAddress/evidence` | `200 SettlementEvidence`; exact JSON bytes hashed on-chain, only if the evidence has been published and verifies against the settled position. |
+| `POST /api/v1/deadline/positions/:positionAddress/claim-transaction` | `{ wallet }` → `200 PayoutTransaction` for an unclaimed participant on a settled or refunded position. Prepares only; wallet signs and sends. |
+| `POST /api/v1/deadline/positions/:positionAddress/refund-transaction` | `{ wallet }` → `200 PayoutTransaction` for an open position once refund is eligible. Prepares only; any fee-paying wallet can sign and send on-chain. |
 
 ```ts
 type Address = string // base58 Solana public key
@@ -49,19 +53,52 @@ type Fill = {
   quoteId: string; positionAddress: Address; status: 'pending' | 'confirmed' | 'failed'
   transactionSignature: string | null; error: ApiError | null
 }
+type Position = {
+  seriesId: string; cluster: 'devnet'; positionAddress: Address; positionUrl: string; vaultAddress: Address
+  status: 'open' | 'settled' | 'refunded'; slot: number; chainTime: UnixSeconds
+  long: Address; short: Address; resolver: Address; referencePool: Address; collateralMint: Address
+  schedule: Schedule; quantity: UInt; entryYesPriceBaseUnits: UInt
+  settlementYesPriceBaseUnits: UInt | null; observationsHash: string | null; evidencePath: string | null
+  refundEligible: boolean
+  collateralBaseUnits: Record<Side, UInt>
+  claims: Record<Side, { claimed: boolean; payoutBaseUnits: UInt | null }>
+}
+type SettlementEvidence = {
+  schema: 'closemark-fed-observations-v1'; cluster: 'devnet'; seriesId: string; referencePool: Address
+  start: UnixSeconds; end: UnixSeconds; sampleIntervalSeconds: 15; minObservations: 2
+  maxCoverageGapSeconds: 40; minReserveBaseUnits: UInt
+  samples: { slot: number; time: UnixSeconds; minReserve: number; yesMicros: number | null }[]
+}
+type PayoutTransaction = {
+  kind: 'claim' | 'refund'; positionAddress: Address; feePayer: Address; lastValidBlockHeight: number
+  claimBaseUnits: UInt | null; transactionBase64: string // unsigned legacy transaction, sole signer is feePayer
+}
 ```
 
 Quantity counts whole contracts. Each contract escrows `1_000_000` base units: at entry YES price `p`, the long deposits `quantity × p` and the short deposits `quantity × (1_000_000 − p)`. Both sides use the same YES price for a given fill. At 60¢, 10 contracts lock `"6000000"` from the long and `"4000000"` from the short.
 
-Request errors use `{ error: { code, message } }`: `400 INVALID_REQUEST`, `403 INVALID_TRADER_SIGNATURE`, `404 SERIES_NOT_FOUND` / `QUOTE_NOT_FOUND` / `FILL_NOT_FOUND`, `409 SERIES_NOT_OPEN` / `QUOTE_EXPIRED` / `QUOTE_MISMATCH` / `TRADER_UNFUNDED` / `MAKER_CAPACITY` / `SIZE_UNAVAILABLE`, `429 RATE_LIMITED`, and `503 RPC_UNAVAILABLE` / `REFERENCE_UNAVAILABLE`. A terminal chain failure is reported in `Fill.error` (e.g. `TRANSACTION_FAILED` or `BLOCKHASH_EXPIRED`); a timeout alone is not a terminal failure.
+JSON request bodies must be objects, at most 4096 bytes. Error responses use `{ error: { code, message } }`. Branch on the code, not the message.
 
-### Wallet authentication in public mode
+| HTTP | Codes |
+| --- | --- |
+| `400` | `INVALID_REQUEST` — invalid payload, quantity, address or transaction encoding. |
+| `401` | `WALLET_AUTH_REQUIRED` — sign in again; `UNAUTHORIZED` — proxy or trusted-local credentials missing/incorrect. |
+| `403` | `WALLET_NOT_ALLOWED`, `INVALID_WALLET_PROOF`, `WALLET_MISMATCH`, `INVALID_TRADER_SIGNATURE`, `POSITION_WALLET_MISMATCH`, `ORIGIN_NOT_ALLOWED`, `PROXY_REQUIRED`. |
+| `404` | `NOT_FOUND`, `SERIES_NOT_FOUND`, `QUOTE_NOT_FOUND`, `FILL_NOT_FOUND`, `POSITION_NOT_FOUND`, `EVIDENCE_NOT_FOUND`. A different wallet's quote/fill also returns `404`. |
+| `409` | `CHALLENGE_EXPIRED`, `SERIES_NOT_OPEN`, `QUOTE_EXPIRED`, `QUOTE_MISMATCH`, `TRADER_UNFUNDED`, `MAKER_CAPACITY`, `SIZE_UNAVAILABLE`, `POSITION_NOT_FINALIZED`, `ALREADY_CLAIMED`, `REFUND_NOT_ELIGIBLE`. |
+| `429` | `RATE_LIMITED` — slow down, or an existing quote/fill is still active for this trader. |
+| `500` | `INTERNAL_ERROR` — unexpected service error; no private exception details in the response. |
+| `503` | `RPC_UNAVAILABLE`, `REFERENCE_UNAVAILABLE`, `EVIDENCE_UNAVAILABLE` — retry reads later; do not infer a terminal failure. |
 
-1. Request a challenge for the connected `trader`. Sign the decoded `messageBase64` bytes with the wallet's `solana:signMessage` feature. This is a sign-in prompt bound to the app origin, wallet, devnet and a one-use nonce, not a transaction. The challenge expires in 90 seconds.
-2. Post the `challengeId` and the raw 64-byte signature encoded in standard base64. Use the returned `Authorization: Bearer <token>` for quotes and both fill endpoints; the wallet in the quote must match the session. Keep the token in memory, clear it when switching wallets, and sign in again on `401 WALLET_AUTH_REQUIRED`. Sessions last 10 minutes and expire on a service restart; pending quotes and fills remain stored and accessible to the same wallet after signing in again.
-3. Use `solana:signTransaction` for each quote as below. The sign-in is separate and reusable. Other wallets cannot submit or inspect your fill through this API, even if they know the quote ID. The series view is readable without a wallet session.
+A terminal open failure is reported in `Fill.error` with status `failed` (e.g. `TRANSACTION_FAILED` or `BLOCKHASH_EXPIRED`). A timeout alone is not a terminal failure.
 
-Additional errors: `403 INVALID_WALLET_PROOF` / `WALLET_MISMATCH` / `ORIGIN_NOT_ALLOWED`, `409 CHALLENGE_EXPIRED`. `401 UNAUTHORIZED` or `403 PROXY_REQUIRED` from the listener means the trusted proxy or local operator credentials are missing or misconfigured, not a wallet error.
+### Wallet authentication through the proxy
+
+1. Request a challenge for the connected `trader`. Sign the decoded `messageBase64` bytes with the wallet's `solana:signMessage` feature. This is a sign-in prompt bound to the app origin, wallet, devnet and a one-use nonce, not a transaction. The challenge expires in 90 seconds. See [`challengeMessage`](admission.cjs#L23) for the exact UTF-8 text.
+2. Post the `challengeId` and the raw 64-byte signature encoded in standard base64. Use the returned `Authorization: Bearer <token>` for quotes, both fill endpoints and both payout-transaction endpoints. The request's `trader` or `wallet` must match the session. Keep the token in memory, clear it when switching wallets, and sign in again on `401 WALLET_AUTH_REQUIRED`. Sessions last 10 minutes and expire on a service restart; pending quotes and fills remain stored and accessible to the same wallet after signing in again.
+3. Use `solana:signTransaction` for each quote as below. The sign-in is separate and reusable. Other wallets cannot submit or inspect your fill through this API, even if they know the quote ID. Read-only series, position and evidence views need the trusted proxy but not a wallet session; apply the staging access gate to all routes. An unauthorized tester wallet receives `403 WALLET_NOT_ALLOWED` at sign-in.
+
+`401 UNAUTHORIZED` or `403 PROXY_REQUIRED` from the listener means the trusted proxy or local operator credentials are missing or misconfigured, not a wallet error.
 
 ## Signing and retry rules
 
@@ -72,6 +109,13 @@ Additional errors: `403 INVALID_WALLET_PROOF` / `WALLET_MISMATCH` / `ORIGIN_NOT_
 
 **Acceptance:** Open a long and a short from a funded wallet without coordinating a counterparty. Verify the exact on-chain position terms and both collateral transfers. Reject expired quotes, edited transactions and wrong-wallet signatures; competing quotes must not overcommit the maker, and duplicate submissions must return the same fill rather than open another position.
 
+### Position and payout rules
+
+- `Position` is read from the escrow account and Clock in the same **finalized** bank. `chainTime` determines `refundEligible`; do not infer eligibility from the browser clock. Only positions with the configured program, maker, resolver, reference, and schedule are returned. A new fill may be missing until finalized. The URL is an account/position link, not a transaction receipt.
+- `settled` uses the settled YES mark; `refunded` uses the entry YES price. Each position pays `quantity × price` to Long and `quantity × (1_000_000 − price)` to Short. Open positions have null payouts. `claimed` means that wallet's claim already executed; `payoutBaseUnits` still shows its original entitlement.
+- `refund-transaction` contains only escrow `refund` and changes state without paying tokens. `claim-transaction` contains idempotent creation of the wallet's devnet mUSDC associated token account (if absent) and escrow `claim` to that account. The wallet pays SOL fees and any destination-account rent. The API never signs, submits or records these wallet actions; the wallet submits directly to **devnet**, then checks the finalized receipt and refreshes `Position`. Retain the action signature until finalized or its blockhash is definitively expired before preparing a replacement. The program prevents repeat payment.
+- Settlement is an operator-only action, **not an HTTP write endpoint**. `evidencePath` is set on settled positions even if the artifact has not yet been published. Verify a downloaded artifact by hashing its exact UTF-8 bytes with SHA-256; do not reformat JSON. Compare the hash and recomputed mark with the position's fields. `EVIDENCE_NOT_FOUND` means no artifact available; `EVIDENCE_UNAVAILABLE` means the artifact could not be read/verified. Neither condition undoes a finalized settlement.
+
 ## Offline verification
 
 ```sh
@@ -79,9 +123,9 @@ npm ci
 npm run test:deadline:backend
 ```
 
-Use Node 24 or later. These tests use real Solana messages and signatures with throwaway keys, a local SQLite quote store, an authenticated loopback HTTP listener, and simulated RPC and collateral transfers. They cover both access modes, wallet proof and rate limits, and the acceptance command's two-sided verification and lost-response replay. They don't execute the SBF program, call a live RPC or submit anything on-chain.
+Use Node 24 or later. These tests use real Solana messages and signatures with throwaway keys, local SQLite stores, an authenticated loopback HTTP listener, and simulated RPC and collateral transfers. They cover both access modes, the tester allowlist, wallet proof and rate limits, one- and two-sided acceptance, lost-response replay, resolver restart and evidence, and settlement/refund/claim receipt checks. They don't execute the SBF program, call a live RPC or submit anything on-chain.
 
-On a host with the Solana build tools, [build the escrow and run `npm run test:deadline`](../../programs/deadline-escrow/README.md#build-and-test). The LiteSVM suite passes the backend's signed transaction bytes to the compiled escrow. It checks that a trader signs once for each side, that both token accounts fund the correct vault, and that a retry after a lost response and SQLite restart returns the original signature and position without another submission or deposit. The PREDICT account and quote prices are fixtures; the escrow and SPL Token transfers execute locally.
+On a host with the Solana build tools, [build the escrow and run `npm run test:deadline`](../../programs/deadline-escrow/README.md#build-and-test). The LiteSVM suite passes the backend's signed transaction bytes to the compiled escrow. It checks that a trader signs once for each side, that both token accounts fund the correct vault, and that a retry after a lost response and SQLite restart returns the original signature and position without another submission or deposit. It also runs independent settlement, a permissionless refund, and wallet-built claims, verifying exact token movements and zero ending vault balances. The PREDICT account and quote prices are fixtures; the escrow and SPL Token transfers execute locally.
 
 The execution store locks its SQLite file for one process and binds it to the approved terms, including across restarts. Use the same database and a dedicated maker. Do not run another service or open a second database against that wallet. Keep the DB in a private directory outside the repo.
 
@@ -121,7 +165,7 @@ The [read-only adapter](devnet-chain.cjs) also reads funding, rent, fees, and fi
 
 ## Run an approved local devnet pilot
 
-Only after preflight passes and the schedule, funded maker, independent resolver and pricing terms are agreed, save a separate local copy of the checked candidate with `status: "approved"`. The checked-in draft stays unchanged. Use a devnet-only maker keypair (mode `600`) and a database directory (mode `700`) outside the repo. Set `CLOSEMARK_DEADLINE_PILOT_TOKEN` to a private, random URL-safe value of 32–128 characters.
+Only with explicit execution approval, after a fresh preflight and agreement on the schedule, funded maker, independent resolver and pricing terms, save a separate local copy of the checked candidate with `status: "approved"`. Leave both drafts unchanged. Use a devnet-only maker keypair (mode `600`) and a database directory (mode `700`) outside the repo. Set `CLOSEMARK_DEADLINE_PILOT_TOKEN` to a private, random URL-safe value of 32–128 characters.
 
 ```sh
 npm run deadline:devnet:pilot -- --enable-fills \
@@ -132,11 +176,11 @@ npm run deadline:devnet:pilot -- --enable-fills \
 
 The listener binds to `127.0.0.1:8787` by default. Without `--public-origin`, send `Authorization: Bearer <pilot token>` from a trusted local client only. Never put the token in browser code, a `VITE_` variable or logs. The pilot checks the devnet identity at startup and checks the live reference, balances, cutoff and blockhash before signing; it does not submit on startup.
 
-### Enable public wallet access
+### Allow designated browser testers
 
-Add `--public-origin https://your-app.example` to the pilot command. Serve `/api/v1/deadline/` from that same HTTPS app origin with a trusted reverse proxy on the host. Keep the Node listener bound to loopback. The proxy must overwrite `X-Closemark-Proxy-Token` with its copy of the private pilot token and overwrite `X-Closemark-Client-IP` with a single verified client IP, not a value supplied by the browser. Forward the wallet's `Authorization` and `Origin` headers. Do not cache responses or log authorization headers. If there is a CDN in front, configure trusted client-IP handling at the proxy before opening the route.
+For a separately approved tester pilot, add `--public-origin "$STAGING_ORIGIN" --allow-wallet "$TEST_TRADER"` to the pilot command. Use the actual authorized HTTPS app origin, with no path. `--allow-wallet` is repeatable. Serve `/api/v1/deadline/` from that same origin with a trusted reverse proxy on the host and a tester-only access gate. Keep the Node listener bound to loopback. The proxy must overwrite `X-Closemark-Proxy-Token` with its copy of the private pilot token and overwrite `X-Closemark-Client-IP` with a single verified client IP, not a value supplied by the browser. Forward the wallet's `Authorization` and `Origin` headers. Do not cache responses or log authorization headers. If there is a CDN in front, configure trusted client-IP handling at the proxy before opening the route. Unrestricted wallets require `--allow-public-wallets` instead of `--allow-wallet`; do not use that option for this pilot.
 
-For example, inside the app's TLS server block in nginx:
+Example inside an **already tester-gated** TLS server block in nginx (not an access gate by itself):
 
 ```nginx
 location ^~ /api/v1/deadline/ {
@@ -152,19 +196,19 @@ location ^~ /api/v1/deadline/ {
 }
 ```
 
-Public mode limits each IP to 90 requests/minute, including at most 12 sign-in requests and 8 quote attempts, and each signed-in wallet to 4 quote attempts/minute across IPs. The maker still allows only one active reservation per trader. Use edge rate limiting as well, and never proxy the trusted-local mode to public users.
+Wallet mode limits each IP to 90 requests/minute, including at most 12 sign-in requests and 8 quote attempts, and each signed-in wallet to 4 quote attempts/minute across IPs. The maker still allows only one active reservation per trader. Use edge rate limiting as well, and never proxy the trusted-local mode to public users.
 
 ### Funded devnet acceptance
 
 Leave enough time before cutoff for two finalized fills. Fund a distinct trader's devnet mUSDC ATA with at least 2 mUSDC. The maker needs mUSDC for its side and SOL for two opens. Keep the trader and maker keypair files private and outside the repo; the acceptance command only loads the trader key. Ensure the independent resolver or refund plan is in place.
 
 ```sh
-npm run deadline:devnet:accept -- --submit \
-  --api https://your-app.example \
+npm run deadline:devnet:accept -- --submit --side both \
+  --api "$STAGING_ORIGIN" \
   --terms /path/to/approved.json \
   --trader-keypair /private/devnet-trader.json
 ```
 
-For the trusted local pilot, use `--local-pilot --api http://127.0.0.1:8787` with the private pilot token in the environment. The command checks the devnet identity and exact escrow message before signing. It opens one contract per side, checks the finalized positions, maker fee payer, two mUSDC debits and vault credit for each fill, and confirms that replay returns the same signature and position. A passing run prints JSON with both Explorer links. If a response is lost, it retries the same signed payload, never a new quote. If it exits after attempting a fill, inspect the printed quote/position before rerunning. It does not settle or refund.
+For the trusted local pilot, use `--local-pilot --api http://127.0.0.1:8787` with the private pilot token in the operator environment; this does not exercise wallet admission. Use `--side long` or `--side short` for a one-side approval. `both` (the default) runs Long then Short. The command checks the devnet identity and exact escrow message before signing. It opens one contract per selected side, checks the finalized positions, maker fee payer, two mUSDC debits and vault credit for each fill, and confirms that replay returns the same signature and position. A passing run prints JSON with the Explorer links. If a response is lost, it retries the same signed payload, never a new quote. If it exits after attempting a fill, inspect the printed quote/position before rerunning. It does not settle, refund or claim; see the [resolver runbook](integration-guide.md#independent-resolver-and-payouts).
 
-Public launch is not complete until an approved series passes funded devnet acceptance through the public route and Timothy connects the browser flow. Local pilot and offline results are integration evidence, not user activity.
+Gated pilot acceptance requires both funded devnet receipts and a working tester-gated browser flow. It does not authorize public launch. Local pilot and offline results are integration evidence, not user activity.

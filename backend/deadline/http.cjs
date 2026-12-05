@@ -33,6 +33,7 @@ function createDeadlineHandler(service, { admission } = {}) {
     const { method } = request
     const series = /^\/api\/v1\/deadline\/series\/([a-z0-9-]+)$/.exec(path)
     const fill = /^\/api\/v1\/deadline\/quotes\/([a-z0-9-]+)\/fill$/.exec(path)
+    const position = /^\/api\/v1\/deadline\/positions\/([1-9A-HJ-NP-Za-km-z]{32,44})(?:\/(evidence|claim-transaction|refund-transaction))?$/.exec(path)
     try {
       admission?.checkRequest(request, clientIp)
       if (admission && method === 'POST') {
@@ -51,6 +52,19 @@ function createDeadlineHandler(service, { admission } = {}) {
         const trader = admission?.wallet(request)
         const result = await service.fill(fill[1], await readJson(request), trader)
         return json(result, result.status === 'pending' ? 202 : 200)
+      }
+      if (position) {
+        const [, key, action] = position
+        if (method === 'GET' && !action) return json(await service.getPosition(key))
+        if (method === 'GET' && action === 'evidence') return json(await service.getEvidence(key))
+        if (method === 'POST' && (action === 'claim-transaction' || action === 'refund-transaction')) {
+          const sessionWallet = admission?.wallet(request)
+          const { wallet } = await readJson(request)
+          if (sessionWallet && wallet !== sessionWallet) {
+            throw new DeadlineError(403, 'WALLET_MISMATCH', 'Use the signed-in wallet to prepare the transaction')
+          }
+          return json(await service.preparePositionAction(key, action === 'claim-transaction' ? 'claim' : 'refund', wallet))
+        }
       }
       return json({ error: { code: 'NOT_FOUND', message: 'Unknown endpoint' } }, 404)
     } catch (error) {

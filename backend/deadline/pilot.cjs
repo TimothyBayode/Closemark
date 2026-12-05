@@ -9,6 +9,7 @@ const { loadKeypair } = require('../../scripts/lib/devnet.cjs')
 const { createAdmission } = require('./admission.cjs')
 const { createDevnetExecutor } = require('./devnet-chain.cjs')
 const { createDeadlineHandler, MAX_BODY_BYTES } = require('./http.cjs')
+const { readProofFile } = require('./observations.cjs')
 const { loadApprovedSeries } = require('./series.cjs')
 const { createDeadlineService } = require('./service.cjs')
 const { openQuoteStore } = require('./store.cjs')
@@ -104,15 +105,29 @@ async function privatePaths({ keypair, db }) {
   return { makerPath, dbPath }
 }
 
-const usage = `Usage: npm run deadline:devnet:pilot -- --enable-fills --terms <approved.json> --maker-keypair <devnet.json> --db <quotes.sqlite> [--port 8787] [--public-origin https://your-app.example]
-Listens only on 127.0.0.1. With --public-origin, only the trusted HTTPS proxy may connect; wallets must sign in to trade.
+function pilotAdmission({ origin, wallets, publicWallets }) {
+  if (origin === undefined) {
+    if (wallets || publicWallets) throw new PilotError('Wallet admission flags require --public-origin and a trusted HTTPS proxy')
+    return undefined
+  }
+  if (Boolean(wallets?.length) === Boolean(publicWallets)) {
+    throw new PilotError('Choose --allow-wallet for a tester pilot, or explicitly authorize --allow-public-wallets, not both')
+  }
+  try { return createAdmission({ origin, walletAllowlist: wallets }) } catch {
+    throw new PilotError('Use the exact HTTPS app origin and valid public wallet addresses for the tester allowlist')
+  }
+}
+
+const usage = `Usage: npm run deadline:devnet:pilot -- --enable-fills --terms <approved.json> --maker-keypair <devnet.json> --db <quotes.sqlite> [--port 8787] [--evidence-dir <path>]
+Listens only on 127.0.0.1. Wallet mode needs --public-origin <HTTPS app origin> through a trusted proxy and --allow-wallet <tester> (repeatable). Unrestricted admission requires separate explicit --allow-public-wallets approval.
 CLOSEMARK_DEADLINE_PILOT_TOKEN is private (server/proxy only).
 Run the read-only deadline:devnet:check on the candidate before approving terms.`
 
 async function main() {
   const { values } = parseArgs({ options: { 'enable-fills': { type: 'boolean' }, terms: { type: 'string' },
     'maker-keypair': { type: 'string' }, db: { type: 'string' }, port: { type: 'string', default: '8787' },
-    'public-origin': { type: 'string' }, help: { type: 'boolean', short: 'h' } } })
+    'public-origin': { type: 'string' }, 'allow-wallet': { type: 'string', multiple: true }, 'allow-public-wallets': { type: 'boolean' },
+    'evidence-dir': { type: 'string' }, help: { type: 'boolean', short: 'h' } } })
   if (values.help) return console.log(usage)
   if (!values['enable-fills'] || !values.terms || !values['maker-keypair'] || !values.db) {
     throw new PilotError('Explicit --enable-fills, --terms, --maker-keypair and --db are required; see --help')
@@ -121,12 +136,7 @@ async function main() {
   if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new PilotError('Expected a valid TCP port')
   const token = process.env.CLOSEMARK_DEADLINE_PILOT_TOKEN
   if (!validToken(token)) throw new PilotError('Set a private CLOSEMARK_DEADLINE_PILOT_TOKEN; see --help')
-  let admission
-  if (values['public-origin'] !== undefined) {
-    try { admission = createAdmission({ origin: values['public-origin'] }) } catch {
-      throw new PilotError('--public-origin must be the HTTPS origin of the app, without a path or credentials')
-    }
-  }
+  const admission = pilotAdmission({ origin: values['public-origin'], wallets: values['allow-wallet'], publicWallets: values['allow-public-wallets'] })
 
   let terms
   try { terms = loadApprovedSeries(JSON.parse(await readFile(values.terms, 'utf8'))) } catch {
@@ -135,11 +145,14 @@ async function main() {
   const { makerPath, dbPath } = await privatePaths({ keypair: values['maker-keypair'], db: values.db })
   const maker = await loadKeypair(makerPath)
   if (!maker.publicKey.equals(terms.makerKey)) throw new PilotError('The keypair is not the approved maker')
+  const evidenceDir = values['evidence-dir'] && await realpath(values['evidence-dir'])
+  if (evidenceDir && !(await stat(evidenceDir)).isDirectory()) throw new PilotError('The evidence path must be a directory')
+  const readEvidence = evidenceDir ? hash => readProofFile(join(evidenceDir, `${hash}.json`)) : undefined
   const chain = await createDevnetExecutor({ config: terms.config })
   process.umask(0o077)
   const store = openQuoteStore(dbPath, { binding: terms.binding })
   try {
-    const service = createDeadlineService({ config: terms.config, maker, chain, store })
+    const service = createDeadlineService({ config: terms.config, maker, chain, store, readEvidence })
     const server = await listenPilot(service, { port, token, admission })
     server.once('close', () => store.close())
     console.log(`Deadline devnet pilot: http://${HOST}:${port} (${terms.config.seriesId})`)
@@ -159,4 +172,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { listenPilot }
+module.exports = { listenPilot, pilotAdmission }

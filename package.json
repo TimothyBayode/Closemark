@@ -13,6 +13,7 @@
     "deadline:devnet:check": "node backend/deadline/check-devnet.cjs",
     "deadline:devnet:pilot": "node backend/deadline/pilot.cjs",
     "deadline:devnet:accept": "node backend/deadline/accept-devnet.cjs",
+    "deadline:devnet:resolve": "node backend/deadline/resolve-devnet.cjs",
     "test:deadline": "node --test scripts/deadline.test.cjs",
     "test:deadline:backend": "node --test backend/deadline/test/*.test.cjs"
   },

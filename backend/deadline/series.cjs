@@ -1,5 +1,5 @@
 const { PublicKey } = require('@solana/web3.js')
-const { COLLATERAL, FED_POOL, ONE_USDC, PREDICT_PROGRAM } = require('../../scripts/lib/deadline.cjs')
+const { COLLATERAL, FED_POOL, MAX_GAP_SECONDS, MIN_RESERVE_MICROS, ONE_USDC, PREDICT_PROGRAM } = require('../../scripts/lib/deadline.cjs')
 const draft = require('./fed-series.devnet.draft.json')
 
 const MAX_QUANTITY = ((1n << 64n) - 1n) / ONE_USDC
@@ -73,8 +73,14 @@ function readPilotTerms(config) {
   const distinct = makerKey && resolver && !makerKey.equals(resolver)
   const validPolicy = policy?.kind === 'predict-fee-aware' && makerBuffer !== null && isSecond(maxReferenceAge)
   const validLimits = Boolean(maxQuantity && reservationCap && minReserve && isSecond(quoteTtl) && execution.feePayerRole === 'maker')
+  // The Fed v1 resolver uses the proven five-minute algorithm and sampling
+  // policy. Reject terms the resolver cannot honor, rather than ignoring them.
+  const validObservations = settlement?.windowSeconds === 300 && settlement.refundGraceSeconds === 90
+    && settlement.sampleIntervalSeconds === 15 && settlement.minObservations === 2
+    && settlement.maxCoverageGapSeconds === MAX_GAP_SECONDS && minReserve !== null
+    && minReserve >= BigInt(MIN_RESERVE_MICROS) && minReserve <= BigInt(Number.MAX_SAFE_INTEGER)
   return { makerKey, resolver, schedule, maxQuantity, reservationCap, minReserve, quoteTtl, makerBuffer, maxReferenceAge,
-    distinct, validPolicy, validLimits }
+    distinct, validPolicy, validLimits, validObservations }
 }
 
 function loadApprovedSeries(source) {
@@ -82,8 +88,8 @@ function loadApprovedSeries(source) {
   const { config } = terms
   if (config.status !== 'approved') throw new TypeError('Pilot execution requires a locally approved series')
   const { makerKey, resolver, schedule, maxQuantity, reservationCap, minReserve, quoteTtl, makerBuffer, maxReferenceAge,
-    distinct, validPolicy, validLimits } = readPilotTerms(config)
-  if (!schedule || !distinct || !validPolicy || !validLimits || maxQuantity * ONE_USDC > reservationCap) {
+    distinct, validPolicy, validLimits, validObservations } = readPilotTerms(config)
+  if (!schedule || !distinct || !validPolicy || !validLimits || !validObservations || maxQuantity * ONE_USDC > reservationCap) {
     throw new TypeError('Approved pilot terms are incomplete or invalid; run deadline:devnet:check on the candidate')
   }
   config.schedule = schedule
@@ -124,7 +130,7 @@ function loadSeries(source, maker) {
       || !isSecond(policy.maxReferenceAgeSeconds)) {
     throw new TypeError('Expected positive fixture quote limits and an explicit fixture pricing policy')
   }
-  return { config, program, reference, resolver, maxQuantity, reservationCap, minReserve,
+  return { config, program, reference, makerKey: maker.publicKey, resolver, maxQuantity, reservationCap, minReserve,
     prices: { long, short }, maxReferenceAge: policy.maxReferenceAgeSeconds }
 }
 

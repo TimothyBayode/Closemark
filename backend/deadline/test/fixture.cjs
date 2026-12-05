@@ -69,6 +69,8 @@ function createFixture({ reservationCap } = {}) {
     },
     getRent: async () => ({ positionRent, vaultRent }),
     getLatestBlockhash: async () => ({ blockhash, lastValidBlockHeight }),
+    readEscrows: async keys => ({ slot: state.slot, chainTime: state.time,
+      accounts: keys.map(key => state.positions.get(String(key)) ?? null) }),
     isBlockhashValid: async hash => hash === blockhash && state.height <= lastValidBlockHeight,
     getFee: async message => fee(message),
     send: async bytes => {

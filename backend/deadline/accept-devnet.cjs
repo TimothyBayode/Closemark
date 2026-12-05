@@ -16,6 +16,7 @@ const ROOT = '/api/v1/deadline'
 const seconds = () => Math.floor(Date.now() / 1000)
 const ED25519_PKCS8 = Buffer.from('302e020100300506032b657004220420', 'hex')
 const code = value => typeof value === 'string' && /^[A-Z_]{1,40}$/.test(value) ? value : 'UNKNOWN_ERROR'
+const validSide = side => ['long', 'short', 'both'].includes(side)
 
 class AcceptanceError extends Error {}
 class ApiError extends AcceptanceError {
@@ -134,7 +135,8 @@ async function verifyReceipt({ connection, signature, terms, trader, opened }) {
   return { traderDebitBaseUnits: String(opened.traderCost), makerDebitBaseUnits: String(makerDebit), vaultCreditBaseUnits: String(ONE_USDC) }
 }
 
-async function runAcceptance({ terms, trader, api, chain, connection, now = seconds, pause = delay, progress = console.error }) {
+async function runAcceptance({ terms, trader, api, chain, connection, side: scope = 'both', now = seconds, pause = delay, progress = console.error }) {
+  if (!validSide(scope)) throw new AcceptanceError('Choose --side long, short or both')
   if ([terms.makerKey, terms.resolver].some(key => trader.publicKey.equals(key))) {
     throw new AcceptanceError('Use a funded trader distinct from the maker and resolver')
   }
@@ -143,7 +145,7 @@ async function runAcceptance({ terms, trader, api, chain, connection, now = seco
   await api.login(trader)
   const { positionRent } = await chain.getRent()
   const results = []
-  for (const side of ['long', 'short']) {
+  for (const side of (scope === 'both' ? ['long', 'short'] : [scope])) {
     const quote = await api.call('/quotes', { seriesId: config.seriesId, side, trader: String(trader.publicKey), quantity: '1' })
     const opened = validateQuote(quote, { terms, trader: trader.publicKey, side, positionRent, now: now() })
     if (results.some(result => result.quoteId === quote.quoteId || result.positionAddress === quote.positionAddress)) {
@@ -186,18 +188,19 @@ async function runAcceptance({ terms, trader, api, chain, connection, now = seco
   return { seriesId: config.seriesId, cluster: 'devnet', quantityPerSide: '1', fills: results }
 }
 
-const usage = `Usage: npm run deadline:devnet:accept -- --submit --api https://your-app.example --terms <approved.json> --trader-keypair <devnet.json>
-Opens one long and one short of one contract each and independently checks finalized devnet receipts.
+const usage = `Usage: npm run deadline:devnet:accept -- --submit --api <HTTPS app origin> --terms <approved.json> --trader-keypair <devnet.json> [--side long|short|both]
+Opens one contract per selected side and checks finalized devnet receipts. Default: both, Long then Short.
 For a local trusted pilot, instead use --local-pilot --api http://127.0.0.1:8787 with CLOSEMARK_DEADLINE_PILOT_TOKEN.
 Run the read-only deadline:devnet:check first. The trader signs in public mode and signs each open; this command does not settle or refund.`
 
 async function main() {
   const { values } = parseArgs({ options: { submit: { type: 'boolean' }, api: { type: 'string' }, terms: { type: 'string' },
-    'trader-keypair': { type: 'string' }, 'local-pilot': { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } })
+    'trader-keypair': { type: 'string' }, 'local-pilot': { type: 'boolean' }, side: { type: 'string', default: 'both' }, help: { type: 'boolean', short: 'h' } } })
   if (values.help) return console.log(usage)
   if (!values.submit || !values.api || !values.terms || !values['trader-keypair']) {
     throw new AcceptanceError('Explicit --submit, --api, --terms and --trader-keypair are required; see --help')
   }
+  if (!validSide(values.side)) throw new AcceptanceError('Choose --side long, short or both')
   let origin, pilotToken
   try {
     if (values['local-pilot']) {
@@ -221,7 +224,7 @@ async function main() {
     throw new AcceptanceError('Use a private devnet trader keypair outside the repo (mode 600)')
   }
   const trader = await loadKeypair(path)
-  const result = await runAcceptance({ terms, trader, api: apiClient({ origin, pilotToken }), chain, connection })
+  const result = await runAcceptance({ terms, trader, api: apiClient({ origin, pilotToken }), chain, connection, side: values.side })
   console.log(JSON.stringify(result, null, 2))
 }
 

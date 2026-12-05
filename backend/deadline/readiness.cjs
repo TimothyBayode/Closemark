@@ -34,13 +34,14 @@ async function checkReadiness({ terms, chain, market, now = Math.floor(Date.now(
   const blockers = []
   const block = (code, message) => blockers.push({ code, message })
   const { makerKey: maker, resolver, schedule, maxQuantity: size, reservationCap: cap, minReserve, quoteTtl: ttl,
-    makerBuffer, maxReferenceAge, distinct, validPolicy, validLimits } = readPilotTerms(config)
+    makerBuffer, maxReferenceAge, distinct, validPolicy, validLimits, validObservations } = readPilotTerms(config)
 
   if (!schedule) block('SCHEDULE_REQUIRED', 'Set ordered UTC Unix seconds for cutoff, start, end and refundAfter matching the window and grace lengths.')
   if (!maker) block('MAKER_REQUIRED', 'Provide the funded devnet maker public wallet address.')
   if (!resolver) block('RESOLVER_REQUIRED', 'Provide the independent resolver public wallet address.')
   if (maker && resolver && !distinct) block('ROLES_NOT_DISTINCT', 'The maker and resolver must be different wallets.')
   if (!validPolicy) block('PRICING_POLICY_REQUIRED', 'Select the proposed fee-aware pricing policy with an explicit maker buffer and maximum reference age.')
+  if (!validObservations) block('OBSERVATION_POLICY_INVALID', 'Use the Fed v1 five-minute window, 90-second grace, 15-second sampling, two observations, a 40-second maximum gap and at least five tokens per reserve.')
   if (!validLimits) {
     block('LIMITS_INVALID', `Set positive reservation, TTL and reserve limits, and a quote size of at most ${MAX_PILOT_QUANTITY}, with the maker paying fees and rent.`)
   } else if (size * ONE_USDC > cap) {

@@ -47,8 +47,15 @@ function windowLimit(now, max) {
   }
 }
 
-function createAdmission({ origin: url, now = () => Math.floor(Date.now() / 1000) }) {
+function createAdmission({ origin: url, walletAllowlist, now = () => Math.floor(Date.now() / 1000) }) {
   const origin = publicOrigin(url)
+  let allowed
+  if (walletAllowlist !== undefined) {
+    if (!Array.isArray(walletAllowlist) || !walletAllowlist.length || walletAllowlist.some(value => !walletAddress(value))) {
+      throw new TypeError('Expected a nonempty allowlist of devnet wallet public addresses')
+    }
+    allowed = new Set(walletAllowlist)
+  }
   const challenges = new Map()
   const secret = randomBytes(32)
   const mac = body => createHmac('sha256', secret).update(body).digest('base64url')
@@ -56,6 +63,10 @@ function createAdmission({ origin: url, now = () => Math.floor(Date.now() / 1000
   const authLimit = windowLimit(now, 12)
   const ipQuoteLimit = windowLimit(now, 8)
   const walletQuoteLimit = windowLimit(now, 4)
+
+  function requireAllowed(trader) {
+    if (allowed && !allowed.has(trader)) throw new DeadlineError(403, 'WALLET_NOT_ALLOWED', 'This wallet is not authorized for the pilot')
+  }
 
   function checkRequest(request, clientIp) {
     // Only the authenticated proxy adapter supplies the client IP.
@@ -69,6 +80,7 @@ function createAdmission({ origin: url, now = () => Math.floor(Date.now() / 1000
     authLimit(clientIp)
     const wallet = walletAddress(trader)
     if (!wallet) throw invalid()
+    requireAllowed(trader)
     const at = now()
     for (const [id, pending] of challenges) if (pending.expiresAt <= at) challenges.delete(id)
     if (challenges.size >= MAX_CHALLENGES) throw rateLimited()
@@ -90,6 +102,7 @@ function createAdmission({ origin: url, now = () => Math.floor(Date.now() / 1000
     const pending = challenges.get(challengeId)
     const at = now()
     if (!pending || pending.expiresAt <= at) throw new DeadlineError(409, 'CHALLENGE_EXPIRED', 'Request a new wallet challenge')
+    requireAllowed(pending.wallet.toBase58())
     const key = createPublicKey({ key: Buffer.concat([ED25519_SPKI, pending.wallet.toBuffer()]), type: 'spki', format: 'der' })
     if (!verify(null, pending.message, key, signature)) {
       throw new DeadlineError(403, 'INVALID_WALLET_PROOF', 'The quoted wallet must sign the exact challenge message')
@@ -108,6 +121,7 @@ function createAdmission({ origin: url, now = () => Math.floor(Date.now() / 1000
     const [, body, signature] = match
     const [trader, expiry] = body.split('.')
     if (Number(expiry) <= now() || !timingSafeEqual(Buffer.from(signature), Buffer.from(mac(body)))) throw authRequired()
+    requireAllowed(trader)
     return trader
   }
 
