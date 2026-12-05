@@ -52,8 +52,8 @@ export function PageHeader({ actions }: { actions?: ReactNode }) {
   const sidebarVisible = sidebarOpen
 
   return (
-    <header className="sticky top-0 z-10 grid h-14 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 border-b border-border bg-background/80 px-4 backdrop-blur xl:gap-4 xl:px-6">
-      <div className="flex min-w-0 items-center gap-2 text-sm">
+    <header className="sticky top-0 z-10 flex h-14 items-center gap-3 border-b border-border bg-background/80 px-4 backdrop-blur lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] xl:gap-4 xl:px-6">
+      <div className="flex min-w-0 flex-1 items-center gap-2 text-sm lg:flex-none">
         <button
           type="button"
           onClick={openSidebar}
@@ -95,7 +95,7 @@ export function PageHeader({ actions }: { actions?: ReactNode }) {
         <HeaderSearch />
       </div>
 
-      <div className="flex items-center justify-end gap-2 whitespace-nowrap">
+      <div className="ml-auto flex shrink-0 items-center justify-end gap-2 whitespace-nowrap lg:ml-0">
         {actions}
         <HeaderActions />
       </div>

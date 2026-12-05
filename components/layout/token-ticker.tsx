@@ -54,7 +54,7 @@ export function TokenTicker() {
         <>
           <div className="group/ticker @container relative min-w-0 flex-1">
             <div tabIndex={0} aria-label="Scroll token prices" className="h-full overflow-x-auto no-scrollbar focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring">
-              <div className="flex h-full w-max motion-safe:md:animate-[ticker_45s_linear_infinite] group-hover/ticker:[animation-play-state:paused] group-focus-within/ticker:[animation-play-state:paused]">
+              <div className="flex h-full w-max motion-safe:animate-[ticker_45s_linear_infinite] group-hover/ticker:[animation-play-state:paused] group-focus-within/ticker:[animation-play-state:paused]">
                 <TokenPrices prices={prices} />
                 <TokenPrices prices={prices} duplicate />
               </div>
@@ -73,7 +73,7 @@ export function TokenTicker() {
 
 function TokenPrices({ prices, duplicate = false }: { prices: TokenPrice[]; duplicate?: boolean }) {
   return (
-    <ul aria-hidden={duplicate || undefined} className={cn('min-w-[100cqi] shrink-0', duplicate ? 'hidden motion-safe:md:flex' : 'flex')}>
+    <ul aria-hidden={duplicate || undefined} className={cn('flex min-w-[100cqi] shrink-0', duplicate && 'motion-reduce:hidden')}>
       {prices.map(token => {
         const price = (token.usd < 1 ? SMALL_USD : USD).format(token.usd)
         const change = token.change24h === null ? null : CHANGE.format(token.change24h / 100)
