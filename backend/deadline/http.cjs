@@ -27,18 +27,29 @@ async function readJson(request) {
   }
 }
 
-function createDeadlineHandler(service) {
-  return async request => {
+function createDeadlineHandler(service, { admission } = {}) {
+  return async (request, clientIp) => {
     const path = new URL(request.url).pathname
     const { method } = request
     const series = /^\/api\/v1\/deadline\/series\/([a-z0-9-]+)$/.exec(path)
     const fill = /^\/api\/v1\/deadline\/quotes\/([a-z0-9-]+)\/fill$/.exec(path)
     try {
+      admission?.checkRequest(request, clientIp)
+      if (admission && method === 'POST') {
+        if (path === '/api/v1/deadline/auth/challenge') return json(admission.challenge(await readJson(request), clientIp), 201)
+        if (path === '/api/v1/deadline/auth/session') return json(admission.session(await readJson(request), clientIp), 201)
+      }
       if (series && method === 'GET') return json(await service.getSeries(series[1]))
-      if (path === '/api/v1/deadline/quotes' && method === 'POST') return json(await service.quote(await readJson(request)), 201)
-      if (fill && method === 'GET') return json(await service.getFill(fill[1]))
+      if (path === '/api/v1/deadline/quotes' && method === 'POST') {
+        const trader = admission?.wallet(request)
+        const body = await readJson(request)
+        admission?.checkQuote(trader, body.trader, clientIp)
+        return json(await service.quote(body), 201)
+      }
+      if (fill && method === 'GET') return json(await service.getFill(fill[1], admission?.wallet(request)))
       if (fill && method === 'POST') {
-        const result = await service.fill(fill[1], await readJson(request))
+        const trader = admission?.wallet(request)
+        const result = await service.fill(fill[1], await readJson(request), trader)
         return json(result, result.status === 'pending' ? 202 : 200)
       }
       return json({ error: { code: 'NOT_FOUND', message: 'Unknown endpoint' } }, 404)
@@ -49,4 +60,4 @@ function createDeadlineHandler(service) {
   }
 }
 
-module.exports = { createDeadlineHandler }
+module.exports = { createDeadlineHandler, MAX_BODY_BYTES }

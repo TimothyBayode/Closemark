@@ -2,7 +2,7 @@ const { ACCOUNT_SIZE, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync, unpackAcc
 const { Connection, PublicKey, SystemProgram } = require('@solana/web3.js')
 const { COLLATERAL, ONE_USDC, POSITION_LEN, PREDICT_PROGRAM } = require('../../scripts/lib/deadline.cjs')
 const { COMMITMENT, assertDevnet, predictReader, readPredictMarket } = require('../../scripts/lib/devnet.cjs')
-const { isSecond, loadSeriesIdentity } = require('./series.cjs')
+const { isSecond, loadSeriesIdentity, loadApprovedSeries } = require('./series.cjs')
 
 const LOADER = new PublicKey('BPFLoaderUpgradeab1e11111111111111111111111')
 const FINALIZED = 'finalized'
@@ -38,8 +38,7 @@ function spendableCollateral(ata, info, wallet) {
   return account.isInitialized && !account.isFrozen ? account.amount : 0n
 }
 
-async function createDevnetReader({ config: source, connection = defaultConnection() }) {
-  const { config, program, reference } = loadSeriesIdentity(source)
+async function createDevnetChain({ config, program, reference }, connection, execute) {
   await assertDevnet(connection)
   const { context, value } = await connection.getMultipleAccountsInfoAndContext([program, PREDICT_PROGRAM, COLLATERAL], { commitment: COMMITMENT })
   const identitySlot = requireSlot(context.slot)
@@ -108,7 +107,7 @@ async function createDevnetReader({ config: source, connection = defaultConnecti
     requireSlot(lastValidBlockHeight, 1)
     async function readSignature(min = 0) {
       const { context, value: [status] } = await connection.getSignatureStatuses([signature], { searchTransactionHistory: true })
-      const slot = requireSlot(context.slot, min)
+      const slot = requireSlot(context.slot, Math.max(identitySlot, min))
       if (status) {
         requireSlot(status.slot)
         if (status.slot > slot) throw new DevnetReadError('RPC returned an inconsistent signature slot')
@@ -134,9 +133,11 @@ async function createDevnetReader({ config: source, connection = defaultConnecti
 
     const { status, slot } = signatureRead
     if (status) {
-      if (status.err === null && ['confirmed', FINALIZED].includes(status.confirmationStatus)) {
+      if (status.err === null && (status.confirmationStatus === FINALIZED || (!execute && status.confirmationStatus === COMMITMENT))) {
+        // Keep the maker reservation until the open and its balance changes
+        // are final. A merely confirmed signature is pending for execution.
         return { signatureStatus: 'confirmed', blockhashExpired: false,
-          ...await readPosition(COMMITMENT, Math.max(identitySlot, status.slot)) }
+          ...await readPosition(execute ? FINALIZED : COMMITMENT, execute ? status.slot : Math.max(identitySlot, status.slot)) }
       }
       if (status.err != null && status.confirmationStatus === FINALIZED) {
         return { signatureStatus: 'failed', blockhashExpired: false, ...await readPosition(FINALIZED, status.slot) }
@@ -144,12 +145,28 @@ async function createDevnetReader({ config: source, connection = defaultConnecti
       return { signatureStatus: 'pending', blockhashExpired: false, position: null, contextSlot: slot }
     }
     const observed = expiredAtSlot === null ? await readPosition(COMMITMENT, identitySlot) : await readPosition(FINALIZED, expiredAtSlot)
-    return { signatureStatus: 'missing', ...observed, blockhashExpired: expiredAtSlot !== null && observed.position === null }
+    return { signatureStatus: 'missing', ...observed, blockhashExpired: expiredAtSlot !== null && !observed.position?.owner.equals(program) }
   }
 
-  // No signer is loaded, and the port deliberately cannot broadcast.
-  return Object.freeze({ kind: 'devnet-readonly', identitySlot, readMarket, readFunding, getRent, getLatestBlockhash,
-    isBlockhashValid, getFee, inspectFill })
+  const reads = { identitySlot, readMarket, readFunding, getRent, getLatestBlockhash, isBlockhashValid, getFee, inspectFill }
+  if (!execute) return Object.freeze({ kind: 'devnet-readonly', ...reads })
+
+  async function send(bytes, expectedSignature) {
+    const signature = await connection.sendRawTransaction(bytes, {
+      skipPreflight: false, preflightCommitment: COMMITMENT, maxRetries: 0, minContextSlot: identitySlot,
+    })
+    if (signature !== expectedSignature) throw new DevnetReadError('RPC returned an unexpected fill signature')
+  }
+
+  return Object.freeze({ kind: 'devnet-execution', ...reads, send })
 }
 
-module.exports = { createDevnetReader, DevnetReadError }
+async function createDevnetReader({ config, connection = defaultConnection() }) {
+  return createDevnetChain(loadSeriesIdentity(config), connection, false)
+}
+
+async function createDevnetExecutor({ config, connection = defaultConnection() }) {
+  return createDevnetChain(loadApprovedSeries(config), connection, true)
+}
+
+module.exports = { defaultConnection, createDevnetReader, createDevnetExecutor, DevnetReadError }

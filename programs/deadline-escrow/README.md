@@ -4,7 +4,7 @@ Two wallets co-sign a match on Solana, locking complementary amounts of devnet m
 
 The two-wallet command below is a protocol test. Closemark's public trading flow will supply the opposite side from available liquidity when a trader opens a position.
 
-See the [Fed devnet quote/fill API draft](../../backend/deadline/quote-fill-api.md) for the proposed public flow and series terms.
+See the [Fed devnet quote/fill API](../../backend/deadline/quote-fill-api.md) for the local pilot, proposed public flow and series terms.
 
 ## Build and test
 

@@ -77,12 +77,12 @@ function explorer(kind, address) {
   return `https://explorer.solana.com/${kind}/${address}?cluster=devnet`
 }
 
-async function readReceipt(connection, signature) {
+async function readReceipt(connection, signature, { commitment = COMMITMENT } = {}) {
   // A confirmed signature can be visible before the RPC serves the transaction details.
   for (let attempt = 0; attempt < 5; attempt++) {
     if (attempt > 0) await delay(1000)
     const receipt = await connection.getParsedTransaction(signature, {
-      commitment: COMMITMENT,
+      commitment,
       maxSupportedTransactionVersion: 0,
     })
     if (!receipt?.meta) continue
@@ -93,7 +93,10 @@ async function readReceipt(connection, signature) {
 }
 
 function tokenBalances(receipt, mint, owner, allowNewAccount = false) {
-  const address = getAssociatedTokenAddressSync(mint, owner)
+  return tokenBalancesAt(receipt, mint, getAssociatedTokenAddressSync(mint, owner), allowNewAccount)
+}
+
+function tokenBalancesAt(receipt, mint, address, allowNewAccount = false) {
   const index = receipt.transaction.message.accountKeys.findIndex(key => key.pubkey.equals(address))
   const matches = balance => balance.accountIndex === index && balance.mint === mint.toBase58()
   const before = receipt.meta.preTokenBalances?.find(matches)
@@ -103,5 +106,6 @@ function tokenBalances(receipt, mint, owner, allowNewAccount = false) {
 }
 
 module.exports = {
-  COMMITMENT, assertDevnet, connectDevnet, loadKeypair, predictClient, predictReader, readPredictMarket, formatAmount, explorer, readReceipt, tokenBalances,
+  COMMITMENT, assertDevnet, connectDevnet, loadKeypair, predictClient, predictReader, readPredictMarket, formatAmount, explorer,
+  readReceipt, tokenBalances, tokenBalancesAt,
 }
