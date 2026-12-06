@@ -4,7 +4,7 @@ const { mkdtempSync, rmSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { test } = require('node:test')
-const { Transaction } = require('@solana/web3.js')
+const { SystemProgram, Transaction } = require('@solana/web3.js')
 const { decodePosition, vaultAccounts } = require('../../../scripts/lib/deadline.cjs')
 const draft = require('../fed-series.devnet.draft.json')
 const { createDeadlineHandler } = require('../http.cjs')
@@ -68,7 +68,7 @@ test('the checked-in draft exposes zero size and cannot issue quotes', async () 
   assert.equal(body.schedule, null)
   assert.deepEqual(body.availableContracts, { long: '0', short: '0' })
   await rejected(call('/quotes', { seriesId: draft.seriesId }), 409, 'SERIES_NOT_OPEN')
-  assert.throws(() => createDeadlineService({ config: { ...draft, status: 'approved' } }), /Expected a draft, fixture or live series/)
+  assert.throws(() => createDeadlineService({ config: { ...draft, status: 'approved' } }), /pilot terms are incomplete/i)
 })
 
 test('a wallet signs once to open a long and a short with exact simulated deposits', async t => {
@@ -260,6 +260,38 @@ test('unknown fills stay reserved through quote expiry until blockhash expiry ru
   assert.deepEqual((await app.call(fillPath(quote), signed)).body, body)
   assert.equal(app.state.attempts.length, 1)
   assert.equal(app.state.positions.size, 0)
+})
+
+test('a retry holds its reservation and does not rebroadcast if maker funds have gone down', async t => {
+  const app = setup(t)
+  const trader = app.wallet()
+  const quote = await issued(app.quote(trader))
+  const signed = approve(quote, trader)
+  app.state.sendMode = 'drop-before'
+  assert.equal((await app.call(fillPath(quote), signed)).status, 202)
+  app.state.balances.set(String(app.maker.publicKey), 0n)
+  app.state.sendMode = 'confirm'
+  assert.equal((await app.call(fillPath(quote), signed)).status, 202)
+  assert.equal(app.state.attempts.length, 1)
+  assert.equal(app.store.get(quote.quoteId).status, 'pending')
+})
+
+test('a foreign account does not permit rebroadcast or keep a reservation after finalized expiry', async t => {
+  const app = setup(t, createFixture({ reservationCap: '4000000' }))
+  const trader = app.wallet()
+  const quote = await issued(app.quote(trader))
+  const signed = approve(quote, trader)
+  app.state.sendMode = 'drop-before'
+  assert.equal((await app.call(fillPath(quote), signed)).status, 202)
+  app.state.positions.set(quote.positionAddress, { owner: SystemProgram.programId, data: Buffer.alloc(0) })
+  assert.equal((await app.call(fillPath(quote), signed)).status, 202)
+  assert.equal(app.state.attempts.length, 1)
+
+  app.state.height = quote.lastValidBlockHeight + 1
+  const { body } = await app.call(fillPath(quote))
+  assert.equal(body.status, 'failed')
+  assert.equal(body.error.code, 'BLOCKHASH_EXPIRED')
+  await issued(app.quote(app.wallet()))
 })
 
 test('the next series view recovers an abandoned landed fill after restart without resending', async t => {

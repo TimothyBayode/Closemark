@@ -23,7 +23,7 @@ async function runCheck({ args = process.argv.slice(2), createReader = createDev
   const readiness = await checkReadiness({ terms, chain, market })
   write(JSON.stringify({
     seriesId: config.seriesId, state: config.status, cluster: config.cluster,
-    quotesEnabled: config.status === 'live',
+    quotesEnabled: false,
     identitySlot: chain.identitySlot,
     escrowProgram: config.escrowProgram, predictProgram: config.reference.program,
     collateralMint: config.collateral.mint, collateralDecimals: config.collateral.decimals,

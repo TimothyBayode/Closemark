@@ -1,14 +1,16 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { ACCOUNT_SIZE, AccountLayout, MintLayout, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } = require('@solana/spl-token')
-const { Keypair, PublicKey, SystemProgram } = require('@solana/web3.js')
+const { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, SystemProgram } = require('@solana/web3.js')
 const { COLLATERAL, FED_POOL, POSITION_LEN, PREDICT_PROGRAM } = require('../../../scripts/lib/deadline.cjs')
 const draft = require('../fed-series.devnet.draft.json')
-const { createDevnetReader } = require('../devnet-chain.cjs')
+const { createDevnetReader, createDevnetExecutor } = require('../devnet-chain.cjs')
 const { createDeadlineService } = require('../service.cjs')
+const { createApprovedConfig } = require('./fixture.cjs')
 
 const program = new PublicKey(draft.escrowProgram)
 const loader = new PublicKey('BPFLoaderUpgradeab1e11111111111111111111111')
+const sysvar = new PublicKey('Sysvar1111111111111111111111111111111111111')
 const pubkey = () => Keypair.generate().publicKey
 const info = (owner, data, executable = false, lamports = 1) => ({ owner, data, executable, lamports, rentEpoch: 0 })
 
@@ -50,18 +52,21 @@ function mockRpc() {
   const blockhash = pubkey().toBase58()
   const time = 1_800_000_000
   const calls = []
+  const clock = Buffer.alloc(40)
+  clock.writeBigInt64LE(BigInt(time), 32)
   const state = {
     genesis: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
     identity: [info(loader, Buffer.alloc(36), true), info(loader, Buffer.alloc(36), true), mintInfo()],
     market: marketInfo(time), slot: 1_200,
     funding: [info(SystemProgram.programId, Buffer.alloc(0), false, 12_000_000), tokenInfo(maker, 9_007_199_254_740_993n), tokenInfo(trader, 7n)],
-    statuses: [], root: { blockHeight: 100, absoluteSlot: 1_100 }, position: null,
+    statuses: [], root: { blockHeight: 100, absoluteSlot: 1_100 }, position: null, clock: info(sysvar, clock),
   }
   const response = value => ({ context: { slot: state.slot }, value })
   const connection = {
     commitment: 'confirmed', getGenesisHash: async () => state.genesis,
     getMultipleAccountsInfoAndContext: async (keys, options) => {
       calls.push({ type: 'accounts', keys, options })
+      if (keys.at(-1).equals(SYSVAR_CLOCK_PUBKEY)) return response([state.position, state.clock])
       return keys[0].equals(program)
         ? { context: { slot: 1_000 }, value: state.identity }
         : response(state.funding.slice(0, keys.length))
@@ -90,9 +95,14 @@ function mockRpc() {
       return { context: { slot: state.signatureContextSlot ?? state.slot }, value: [state.statuses.shift() ?? null] }
     },
     getEpochInfo: async commitment => { calls.push({ type: 'root', commitment }); return state.root },
+    sendRawTransaction: async (bytes, options) => {
+      calls.push({ type: 'send', bytes, options })
+      return state.submissionSignature
+    },
   }
   return {
     chain: () => createDevnetReader({ config: draft, connection }),
+    executor: config => createDevnetExecutor({ config, connection }),
     maker, trader, time, state, calls,
     fill: { signature: 'stored-signature', positionAddress: positionKey.toBase58(), lastValidBlockHeight: 150 },
   }
@@ -175,6 +185,27 @@ test('transaction estimates use confirmed blockhash and fee reads and the two re
   assert.equal(await chain.getFee({}), 15_000n)
 })
 
+test('position reads bind the escrow and Clock sysvar to the same finalized bank', async () => {
+  const rpc = mockRpc()
+  const chain = await rpc.chain()
+  const position = new PublicKey(rpc.fill.positionAddress)
+  rpc.state.position = info(program, Buffer.alloc(POSITION_LEN))
+  // A newly initialized reader's confirmed identity slot can be ahead of the
+  // finalized bank. A receipt verification supplies its own slot floor.
+  rpc.state.slot = 990
+  assert.deepEqual(await chain.readEscrows([position]), { slot: 990, chainTime: rpc.time, accounts: [rpc.state.position] })
+  assert.deepEqual(rpc.calls.at(-1), { type: 'accounts', keys: [position, SYSVAR_CLOCK_PUBKEY],
+    options: { commitment: 'finalized', minContextSlot: 0 } })
+  await assert.rejects(chain.readEscrows([position], { minContextSlot: 991 }), /stale or invalid slot/)
+  await assert.rejects(chain.readEscrows([position], { commitment: 'confirmed' }), /stale or invalid slot/)
+  rpc.state.slot = 1_001
+  assert.equal((await chain.readEscrows([position], { commitment: 'confirmed' })).chainTime, rpc.time)
+  rpc.state.clock = info(SystemProgram.programId, Buffer.alloc(40))
+  await assert.rejects(chain.readEscrows([position]), /Clock sysvar/)
+  rpc.state.clock = info(sysvar, Buffer.alloc(40))
+  await assert.rejects(chain.readEscrows([position]), /invalid chain time/)
+})
+
 test('confirmation reads the account at or after the landing slot and only finalized errors are terminal', async () => {
   const rpc = mockRpc()
   const chain = await rpc.chain()
@@ -209,8 +240,43 @@ test('expiry needs a finalized root plus a fresh history and position check', as
 
   rpc.state.position = info(program, Buffer.alloc(POSITION_LEN))
   assert.equal((await chain.inspectFill(rpc.fill)).blockhashExpired, false)
+  rpc.state.position = info(SystemProgram.programId, Buffer.alloc(0))
+  assert.equal((await chain.inspectFill(rpc.fill)).blockhashExpired, true)
+  rpc.state.position = info(program, Buffer.alloc(POSITION_LEN))
   rpc.state.statuses = [null, { confirmationStatus: 'finalized', err: null, slot: 1_145 }]
   assert.equal((await chain.inspectFill(rpc.fill)).signatureStatus, 'confirmed')
   rpc.state.signatureContextSlot = 1_149
   await assert.rejects(chain.inspectFill(rpc.fill), /stale or invalid slot/)
+})
+
+test('the approved devnet port submits once with preflight and waits for finality before releasing a fill', async () => {
+  const rpc = mockRpc()
+  const config = createApprovedConfig({ maker: rpc.maker, resolver: pubkey(), time: rpc.time })
+  await assert.rejects(rpc.executor(draft), /locally approved/)
+  await assert.rejects(rpc.executor({ ...config, escrowProgram: String(pubkey()) }), /pinned Fed series/)
+  const genesis = rpc.state.genesis
+  rpc.state.genesis = 'mainnet'
+  await assert.rejects(rpc.executor(config), /not a Solana devnet endpoint/)
+  assert.equal(rpc.calls.length, 0)
+
+  rpc.state.genesis = genesis
+  const chain = await rpc.executor(config)
+  assert.equal(chain.kind, 'devnet-execution')
+  rpc.state.submissionSignature = rpc.fill.signature
+  const bytes = Buffer.from('serialized signed escrow transaction')
+  await chain.send(bytes, rpc.fill.signature)
+  assert.deepEqual(rpc.calls.at(-1), { type: 'send', bytes, options: {
+    skipPreflight: false, preflightCommitment: 'confirmed', maxRetries: 0, minContextSlot: 1_000,
+  } })
+  assert.equal(rpc.calls.filter(call => call.type === 'send').length, 1)
+  await assert.rejects(chain.send(bytes, 'different-signature'), /unexpected fill signature/)
+
+  rpc.state.statuses = [{ confirmationStatus: 'confirmed', err: null, slot: 1_180 },
+    { confirmationStatus: 'finalized', err: null, slot: 1_180 }]
+  rpc.state.position = info(program, Buffer.alloc(POSITION_LEN))
+  assert.equal((await chain.inspectFill(rpc.fill)).signatureStatus, 'pending')
+  const finalized = await chain.inspectFill(rpc.fill)
+  assert.equal(finalized.signatureStatus, 'confirmed')
+  assert.equal(finalized.position, rpc.state.position)
+  assert.deepEqual(rpc.calls.at(-1).options, { commitment: 'finalized', minContextSlot: 1_180 })
 })

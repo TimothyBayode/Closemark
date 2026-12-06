@@ -9,6 +9,7 @@ const draft = require('../fed-series.devnet.draft.json')
 const { runCheck } = require('../check-devnet.cjs')
 const { checkReadiness, readCandidate, TermsError } = require('../readiness.cjs')
 const { createDeadlineService } = require('../service.cjs')
+const { curveMarket } = require('./fixture.cjs')
 
 const now = 1_800_000_000
 const pubkey = () => Keypair.generate().publicKey
@@ -21,8 +22,8 @@ function candidate() {
   source.execution.maker = maker.toBase58()
   source.execution.pricingPolicy = { kind: 'predict-fee-aware', makerBufferBaseUnits: '1000', maxReferenceAgeSeconds: 15 }
   source.schedule = { cutoff: now + 120, start: now + 125, end: now + 425, refundAfter: now + 515 }
-  const market = { open: true, time: now - 3, end: now + 600, slot: 500,
-    yesPriceBaseUnits: 441_844n, minReserveBaseUnits: 5_000_000n }
+  const market = { ...curveMarket(), open: true, time: now - 3, end: now + 600, slot: 500,
+    minReserveBaseUnits: 5_000_000n }
   const funds = { makerCollateral: 10_000_000n, makerLamports: 1_747_975n }
   const blockhash = pubkey().toBase58()
   const fundingReads = []
@@ -53,8 +54,8 @@ test('the default draft reports missing terms without reading maker funding or f
   assert.deepEqual(input.feeMessages, [])
 })
 
-test('candidate terms cannot change the pinned devnet identity or leave draft status', () => {
-  for (const source of [null, [], { ...draft, status: 'fixture' }, { ...draft, seriesId: 'different-series' },
+test('candidate terms cannot change the pinned devnet identity or use approved pilot status', () => {
+  for (const source of [null, [], { ...draft, status: 'fixture' }, { ...draft, status: 'approved' }, { ...draft, seriesId: 'different-series' },
     { ...draft, escrowProgram: pubkey().toBase58() }, { ...draft, cluster: 'mainnet-beta' },
     { ...draft, reference: { ...draft.reference, pool: pubkey().toBase58() } },
     { ...draft, reference: { ...draft.reference, program: pubkey().toBase58() } },
@@ -118,6 +119,7 @@ test('the reference must be open, fresh and liquid and close strictly after the 
   for (const [patch, expected] of [
     [{ open: false }, ['REFERENCE_UNAVAILABLE']],
     [{ yesPriceBaseUnits: null }, ['REFERENCE_UNAVAILABLE']],
+    [{ liquidity: NaN }, ['REFERENCE_UNAVAILABLE']],
     [{ minReserveBaseUnits: 4_999_999n }, ['REFERENCE_UNAVAILABLE']],
     [{ time: now - maxAge - 1 }, ['REFERENCE_STALE']],
     [{ time: now + 1 }, ['REFERENCE_STALE']],
@@ -155,9 +157,25 @@ test('proposed pricing fields, maker fee payer and reservation cap are checked',
     [{ pricingPolicy: { ...policy, maxReferenceAgeSeconds: 0 } }, 'PRICING_POLICY_REQUIRED'],
     [{ feePayerRole: 'trader' }, 'LIMITS_INVALID'],
     [{ maxReservedMakerCollateralBaseUnits: '9999999' }, 'LIMITS_EXCEED_CAP'],
+    [{ maxContractsPerQuote: '11' }, 'LIMITS_INVALID'],
   ]) {
     const terms = { ...source, execution: { ...source.execution, ...patch } }
     assert.deepEqual(codes(await assess({ ...input, source: terms })), [expected])
+  }
+})
+
+test('a valid but too wide pricing policy cannot pass preflight', async () => {
+  const input = candidate()
+  input.source.execution.pricingPolicy.makerBufferBaseUnits = '499999'
+  assert.ok(codes(await assess(input)).includes('PRICING_UNAVAILABLE'))
+})
+
+test('preflight rejects an observation policy the Fed resolver cannot execute', async () => {
+  for (const patch of [{ sampleIntervalSeconds: 20 }, { minObservations: 1 }, { maxCoverageGapSeconds: 60 },
+    { minReserveBaseUnits: '4999999' }, { minReserveBaseUnits: '9007199254740992' }]) {
+    const input = candidate()
+    Object.assign(input.source.settlement, patch)
+    assert.ok(codes(await assess(input)).includes('OBSERVATION_POLICY_INVALID'), JSON.stringify(patch))
   }
 })
 

@@ -1,26 +1,20 @@
-const { Keypair, PublicKey } = require('@solana/web3.js')
+const { Keypair } = require('@solana/web3.js')
 const { ONE_USDC } = require('../../scripts/lib/deadline.cjs')
-const draft = require('./fed-series.devnet.draft.json')
-const { MAX_QUANTITY, address, isSecond, loadSeriesIdentity, seriesSchedule, uint } = require('./series.cjs')
+const { MAX_PILOT_QUANTITY, isSecond, loadPinnedSeries, readPilotTerms } = require('./series.cjs')
 const { createOpenTransaction } = require('./transactions.cjs')
+const { hasPricingState, predictEntry } = require('./pricing.cjs')
 
 class TermsError extends Error {}
 
 function readCandidate(source) {
   let terms
-  try { terms = loadSeriesIdentity(source) } catch {
-    throw new TermsError('Expected the Fed devnet series with the pinned reference and mUSDC mint')
+  try { terms = loadPinnedSeries(source) } catch {
+    throw new TermsError('Expected the pinned Fed devnet series, escrow, reference and mUSDC mint')
   }
-  const { config } = terms
-  if ((config.status !== 'draft' && config.status !== 'live') || config.seriesId !== draft.seriesId || config.escrowProgram !== draft.escrowProgram) {
-    throw new TermsError('Keep the series ID, escrow program and draft or live status from the checked-in Fed config')
+  if (terms.config.status !== 'draft' && terms.config.status !== 'live') {
+    throw new TermsError('Use draft or existing live terms for read-only preflight, not approved pilot terms')
   }
   return terms
-}
-
-function walletAddress(value) {
-  const key = address(value)
-  return key && PublicKey.isOnCurve(key.toBytes()) ? key : null
 }
 
 async function estimateOpenFee({ chain, program, reference, maker, resolver, schedule, positionRent }) {
@@ -37,28 +31,19 @@ async function estimateOpenFee({ chain, program, reference, maker, resolver, sch
 
 async function checkReadiness({ terms, chain, market, now = Math.floor(Date.now() / 1_000) }) {
   const { config, program, reference } = terms
-  const { execution, settlement } = config
   const blockers = []
   const block = (code, message) => blockers.push({ code, message })
-  const schedule = seriesSchedule(config.schedule, settlement)
-  const maker = walletAddress(execution?.maker)
-  const resolver = walletAddress(config.resolver)
-  const distinct = maker && resolver && !maker.equals(resolver)
-  const ttl = execution?.quoteTtlSeconds
-  const cap = uint(execution?.maxReservedMakerCollateralBaseUnits)
-  const size = uint(execution?.maxContractsPerQuote, MAX_QUANTITY)
-  const minReserve = uint(settlement?.minReserveBaseUnits)
-  const policy = execution?.pricingPolicy
-  const validPolicy = policy?.kind === 'predict-fee-aware' && isSecond(policy.maxReferenceAgeSeconds)
-    && uint(policy.makerBufferBaseUnits, (ONE_USDC - 1n) / 2n) !== null
+  const { makerKey: maker, resolver, schedule, maxQuantity: size, reservationCap: cap, minReserve, quoteTtl: ttl,
+    makerBuffer, maxReferenceAge, distinct, validPolicy, validLimits, validObservations } = readPilotTerms(config)
 
   if (!schedule) block('SCHEDULE_REQUIRED', 'Set ordered UTC Unix seconds for cutoff, start, end and refundAfter matching the window and grace lengths.')
   if (!maker) block('MAKER_REQUIRED', 'Provide the funded devnet maker public wallet address.')
   if (!resolver) block('RESOLVER_REQUIRED', 'Provide the independent resolver public wallet address.')
   if (maker && resolver && !distinct) block('ROLES_NOT_DISTINCT', 'The maker and resolver must be different wallets.')
   if (!validPolicy) block('PRICING_POLICY_REQUIRED', 'Select the proposed fee-aware pricing policy with an explicit maker buffer and maximum reference age.')
-  if (!size || !cap || !isSecond(ttl) || execution?.feePayerRole !== 'maker' || !minReserve) {
-    block('LIMITS_INVALID', 'Set positive quote size, reservation, TTL and reserve limits, with the maker paying fees and rent.')
+  if (!validObservations) block('OBSERVATION_POLICY_INVALID', 'Use the Fed v1 five-minute window, 90-second grace, 15-second sampling, two observations, a 40-second maximum gap and at least five tokens per reserve.')
+  if (!validLimits) {
+    block('LIMITS_INVALID', `Set positive reservation, TTL and reserve limits, and a quote size of at most ${MAX_PILOT_QUANTITY}, with the maker paying fees and rent.`)
   } else if (size * ONE_USDC > cap) {
     block('LIMITS_EXCEED_CAP', 'The reservation cap must cover the maximum quote size even at the highest maker collateral per contract.')
   }
@@ -67,10 +52,14 @@ async function checkReadiness({ terms, chain, market, now = Math.floor(Date.now(
     block('CUTOFF_TOO_SOON', 'Leave more than one quote TTL before the entry cutoff.')
   }
   if (schedule && market.end <= schedule.end) block('REFERENCE_CLOSES_TOO_EARLY', 'The Fed reference pool must close after the observation window.')
-  if (!market.open || market.yesPriceBaseUnits === null || (minReserve && market.minReserveBaseUnits < minReserve)) {
+  if (!market.open || typeof market.yesPriceBaseUnits !== 'bigint' || market.yesPriceBaseUnits < 0n
+      || market.yesPriceBaseUnits > ONE_USDC || !hasPricingState(market)
+      || (minReserve && market.minReserveBaseUnits < minReserve)) {
     block('REFERENCE_UNAVAILABLE', 'The Fed reference pool is closed, unpriced or below the minimum liquidity.')
-  } else if (validPolicy && (!isSecond(market.time) || market.time > now || now - market.time > policy.maxReferenceAgeSeconds)) {
+  } else if (validPolicy && (!isSecond(market.time) || market.time > now || now - market.time > maxReferenceAge)) {
     block('REFERENCE_STALE', 'The confirmed reference sample is outside the selected freshness limit.')
+  } else if (validPolicy && ['long', 'short'].some(side => predictEntry(market, side, 1n, makerBuffer) === null)) {
+    block('PRICING_UNAVAILABLE', 'The fee-aware policy cannot price at least one contract on each side of the current pool.')
   }
 
   let makerFunding = null
@@ -83,7 +72,7 @@ async function checkReadiness({ terms, chain, market, now = Math.floor(Date.now(
     try {
       const [funds, rent] = await Promise.all([chain.readFunding({ maker, minContextSlot: market.slot }), chain.getRent()])
       const rentLamports = rent.positionRent + rent.vaultRent
-      const shouldEstimateFee = schedule && distinct && execution?.feePayerRole === 'maker'
+      const shouldEstimateFee = schedule && distinct && config.execution?.feePayerRole === 'maker'
       const fee = shouldEstimateFee
         ? await estimateOpenFee({ chain, program, reference, maker, resolver, schedule, positionRent: rent.positionRent }).catch(() => null)
         : null

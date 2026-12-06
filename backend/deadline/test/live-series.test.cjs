@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { Transaction } = require('@solana/web3.js')
 const draft = require('../fed-series.devnet.draft.json')
+const { createDevnetExecutor, createLiveDevnetExecutor } = require('../devnet-chain.cjs')
 const { createDeadlineHandler } = require('../http.cjs')
 const { readCandidate } = require('../readiness.cjs')
 const { createDeadlineService } = require('../service.cjs')
@@ -42,6 +43,12 @@ test('the live terms file keeps the pinned devnet identity and is accepted by th
   const terms = readCandidate(live)
   assert.equal(terms.config.status, 'live')
   assert.equal(terms.reference.toBase58(), draft.reference.pool)
+})
+
+test('the existing live mount and wallet pilot cannot exchange terms or enable pilot CORS', async () => {
+  await assert.rejects(createLiveDevnetExecutor({ config: { ...live, status: 'approved' }, connection: {} }), /requires live terms/)
+  await assert.rejects(createDevnetExecutor({ config: live, connection: {} }), /locally approved series/)
+  assert.throws(() => createDeadlineHandler({}, { admission: {}, allowOrigin: '*' }), /same-origin mount/)
 })
 
 test('a live series needs a writable devnet chain, and the maker key must match the terms', () => {

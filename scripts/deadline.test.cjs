@@ -3,6 +3,7 @@ const { mkdtempSync, rmSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { test } = require('node:test')
+const { utils } = require('@anchor-lang/core')
 const { getTransactionDecoder } = require('@solana/kit')
 const { AccountLayout, MintLayout, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync, createAssociatedTokenAccountIdempotentInstruction } = require('@solana/spl-token')
 const { Keypair, PublicKey, SystemProgram, Transaction } = require('@solana/web3.js')
@@ -13,6 +14,9 @@ const {
   calculateTwap, hashObservations,
 } = require('./lib/deadline.cjs')
 const { createDeadlineHandler } = require('../backend/deadline/http.cjs')
+const { buildProof } = require('../backend/deadline/observations.cjs')
+const { runAction } = require('../backend/deadline/resolve-devnet.cjs')
+const { loadSeries } = require('../backend/deadline/series.cjs')
 const { createDeadlineService } = require('../backend/deadline/service.cjs')
 const { openQuoteStore } = require('../backend/deadline/store.cjs')
 const { createFixtureConfig } = require('../backend/deadline/test/fixture.cjs')
@@ -174,16 +178,22 @@ test('TWAP weights intervals and rejects gaps, thin pools and single observation
   assert.throws(() => calculateTwap([marks[0], { ...marks[1], minReserve: 1 }], 120, 150), /liquidity/)
 })
 
-test('backend quotes open a long and a short in the compiled escrow; retry after restart never deposits twice', async t => {
+test('backend-generated transactions against the compiled escrow and SPL Token', async t => {
   const maker = Keypair.generate()
   const trader = Keypair.generate()
-  const resolver = Keypair.generate().publicKey
+  const resolver = Keypair.generate()
   const time = 1_800_000_000
-  const config = createFixtureConfig({ maker: maker.publicKey, resolver, time })
+  const config = createFixtureConfig({ maker: maker.publicKey, resolver: resolver.publicKey, time })
+  const terms = loadSeries(config, maker)
+  const { start, end, refundAfter } = config.schedule
+  const proof = buildProof(terms, Array.from({ length: 21 }, (_, i) => ({
+    slot: 100 + i, time: start + i * 15, minReserve: 10_000_000, yesMicros: 525_000,
+  })))
   const program = new PublicKey(config.escrowProgram)
   const referenceCloses = config.schedule.end + 600
   const svm = fundedEscrow({ program, reference: FED_POOL, payer: maker.publicKey, referenceCloses,
     wallets: [[maker.publicKey, units(100)], [trader.publicKey, units(100)]] })
+  svm.warpToSlot(1n)
   svm.expireBlockhash()
   setTime(svm, time)
   const now = () => Number(svm.getClock().unixTimestamp)
@@ -202,6 +212,10 @@ test('backend quotes open a long and a short in the compiled escrow; retry after
   const lamports = wallet => svm.getBalance(String(wallet)) ?? 0n
   const snapshot = vault => ({ trader: collateral(trader.publicKey), maker: collateral(maker.publicKey),
     vault: vault ? tokenAccount(vault).amount : 0n, traderSol: lamports(trader.publicKey), makerSol: lamports(maker.publicKey) })
+  function escrowAccount(key) {
+    const account = svm.getAccount(String(key))
+    return account.exists ? { owner: new PublicKey(account.programAddress), data: Buffer.from(account.data) } : null
+  }
 
   const chain = {
     kind: 'fixture',
@@ -217,6 +231,7 @@ test('backend quotes open a long and a short in the compiled escrow; retry after
     getLatestBlockhash: async () => ({ blockhash: svm.latestBlockhash(), lastValidBlockHeight: 150 }),
     isBlockhashValid: async hash => hash === svm.latestBlockhash(),
     getFee: async message => BigInt(message.header.numRequiredSignatures) * 5_000n,
+    readEscrows: async keys => ({ slot: slot(), chainTime: now(), accounts: keys.map(escrowAccount) }),
     send: async bytes => {
       // Execute the backend's signed wire bytes, not a rebuilt test transaction.
       attempts.push({ signedBase64: bytes.toString('base64'), result: svm.sendTransaction(decoder.decode(bytes)) })
@@ -225,10 +240,9 @@ test('backend quotes open a long and a short in the compiled escrow; retry after
     inspectFill: async ({ signature, positionAddress }) => {
       if (loseResponse) throw new Error('Local status read unavailable')
       const result = svm.getTransaction(signature)
-      const account = svm.getAccount(positionAddress)
       return {
         signatureStatus: !result ? 'missing' : result instanceof FailedTransactionMetadata ? 'failed' : 'confirmed',
-        position: account.exists ? { owner: new PublicKey(account.programAddress), data: Buffer.from(account.data) } : null,
+        position: escrowAccount(positionAddress),
         blockhashExpired: false, contextSlot: slot(),
       }
     },
@@ -239,7 +253,7 @@ test('backend quotes open a long and a short in the compiled escrow; retry after
   let store, handler
   function startService() {
     store = openQuoteStore(file)
-    handler = createDeadlineHandler(createDeadlineService({ config, maker, chain, store, now }))
+    handler = createDeadlineHandler(createDeadlineService({ config, maker, chain, store, now, readEvidence: async () => proof.bytes }))
   }
   t.after(() => {
     store?.close()
@@ -298,7 +312,7 @@ test('backend quotes open a long and a short in the compiled escrow; retry after
     assert.equal(position.status, 'open')
     assert.ok(position[side].equals(trader.publicKey))
     assert.ok(position[side === 'long' ? 'short' : 'long'].equals(maker.publicKey))
-    assert.ok(position.resolver.equals(resolver) && position.reference.equals(FED_POOL) && position.vault.equals(vault))
+    assert.ok(position.resolver.equals(resolver.publicKey) && position.reference.equals(FED_POOL) && position.vault.equals(vault))
     assert.equal(position.quantity, 10n)
     assert.equal(position.entry, entry)
     const { cutoff, start, end, refundAfter } = position
@@ -329,4 +343,74 @@ test('backend quotes open a long and a short in the compiled escrow; retry after
     openedPositions.add(quote.positionAddress)
     assert.deepEqual(new Set(svm.getProgramAccounts(String(program)).map(item => item.address)), openedPositions)
   }
+
+  await t.test('the independent resolver settles one fill, an outsider refunds the other, and the wallet-built claims empty both vaults', async () => {
+    const [long, short] = openedPositions
+    const refundPayer = Keypair.generate()
+    for (const signer of [trader, resolver, refundPayer]) {
+      const result = svm.airdrop(String(signer.publicKey), 1_000_000n)
+      assert.ok(result && !(result instanceof FailedTransactionMetadata), String(result))
+    }
+    const connection = {
+      confirmTransaction: async ({ signature }, commitment) => {
+        assert.equal(commitment, 'finalized')
+        const result = svm.getTransaction(signature)
+        assert.ok(result && !(result instanceof FailedTransactionMetadata), String(result))
+        return { value: { err: null } }
+      },
+      getParsedTransaction: async (signature, options) => {
+        assert.equal(options.commitment, 'finalized')
+        const tx = Transaction.from(Buffer.from(attempts.at(-1).signedBase64, 'base64'))
+        assert.equal(utils.bytes.bs58.encode(tx.signature), signature)
+        assert.ok(tx.feePayer.equals(resolver.publicKey) && tx.signatures.length === 1)
+        return { slot: slot(), meta: { err: null }, transaction: { signatures: [signature], message: { accountKeys: [{ pubkey: tx.feePayer }] } } }
+      },
+    }
+    setTime(svm, end)
+    svm.expireBlockhash()
+    const settle = () => runAction({ kind: 'settle', positions: [long], terms, chain, connection,
+      signer: resolver, evidence: proof.bytes, progress: () => {} })
+    const settled = await settle()
+    assert.equal(settled.status, 'finalized')
+    assert.equal(settled.positions[0].settlementYesPriceBaseUnits, '525000')
+    assert.equal(settled.positions[0].observationsHash, proof.hash)
+    assert.equal((await settle()).status, 'already-applied')
+    assert.equal(attempts.length, 3, 'Two fills and one settlement; the resolver retry did not send')
+    const evidence = await handler(new Request(`http://offline.test${settled.positions[0].evidencePath}`))
+    assert.equal(evidence.status, 200)
+    assert.deepEqual(Buffer.from(await evidence.arrayBuffer()), proof.bytes)
+
+    async function submitWalletAction(position, kind, signer, amount) {
+      svm.expireBlockhash()
+      const response = await post(`/positions/${position}/${kind}-transaction`, { wallet: String(signer.publicKey) })
+      assert.equal(response.status, 200, JSON.stringify(response.body))
+      assert.equal(response.body.claimBaseUnits, amount)
+      const tx = Transaction.from(Buffer.from(response.body.transactionBase64, 'base64'))
+      assert.ok(tx.feePayer.equals(signer.publicKey) && tx.signatures.length === 1 && tx.signature === null)
+      tx.sign(signer)
+      const result = svm.sendTransaction(decoder.decode(tx.serialize()))
+      assert.ok(result && !(result instanceof FailedTransactionMetadata), String(result))
+    }
+    setTime(svm, refundAfter)
+    await submitWalletAction(short, 'refund', refundPayer, null)
+    assert.equal(decodePosition(escrowAccount(short).data).status, 'refunded')
+
+    for (const [position, signer, amount] of [[long, trader, 5_250_000n], [long, maker, 4_750_000n],
+      [short, trader, 4_200_000n], [short, maker, 5_800_000n]]) {
+      const { vault } = decodePosition(escrowAccount(position).data)
+      const before = collateral(signer.publicKey)
+      const vaultBefore = tokenAccount(vault).amount
+      await submitWalletAction(position, 'claim', signer, String(amount))
+      assert.equal(collateral(signer.publicKey) - before, amount)
+      assert.equal(vaultBefore - tokenAccount(vault).amount, amount)
+      const retry = await post(`/positions/${position}/claim-transaction`, { wallet: String(signer.publicKey) })
+      assert.equal(retry.status, 409)
+      assert.equal(retry.body.error.code, 'ALREADY_CLAIMED')
+    }
+    for (const position of openedPositions) {
+      const state = decodePosition(escrowAccount(position).data)
+      assert.equal(state.claims, 3)
+      assert.equal(tokenAccount(state.vault).amount, 0n)
+    }
+  })
 })
