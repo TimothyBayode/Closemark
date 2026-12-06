@@ -40,6 +40,9 @@ export async function deadlineHandler() {
 
 async function connect() {
   const config = loadJson(process.env.CLOSEMARK_DEADLINE_CONFIG, 'deadline terms')
+  if (config?.status !== 'live') {
+    throw new Error('This mount requires live terms; approved pilot terms require the separate pilot listener')
+  }
   const secret = loadJson(process.env.CLOSEMARK_MAKER_KEYPAIR, 'maker keypair')
   const { Keypair } = require('@solana/web3.js')
   let maker
@@ -51,12 +54,12 @@ async function connect() {
   if (maker.publicKey.toBase58() !== config.execution?.maker) {
     throw new Error('The maker keypair does not match execution.maker in the terms file')
   }
-  const { createDevnetReader } = require('../backend/deadline/devnet-chain.cjs')
+  const { createLiveDevnetExecutor } = require('../backend/deadline/devnet-chain.cjs')
   const { createDeadlineService } = require('../backend/deadline/service.cjs')
   const { createDeadlineHandler } = require('../backend/deadline/http.cjs')
   const { openQuoteStore } = require('../backend/deadline/store.cjs')
 
-  const chain = await createDevnetReader({ config, signer: maker }).catch(() => {
+  const chain = await createLiveDevnetExecutor({ config, maker }).catch(() => {
     throw new Error('The quote service could not reach Solana devnet. Check CLOSEMARK_DEVNET_RPC_URL and network access.')
   })
   const store = openQuoteStore(process.env.CLOSEMARK_QUOTE_STORE ?? '.keys/deadline-quotes.sqlite')

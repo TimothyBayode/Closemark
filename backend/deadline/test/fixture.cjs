@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict')
 const { utils } = require('@anchor-lang/core')
+const { capitalPhi, phi } = require('@pm-amm/sdk/math')
 const { Keypair, PublicKey, SystemInstruction, Transaction } = require('@solana/web3.js')
 const { COLLATERAL, FED_POOL, ONE_USDC, POSITION_LEN } = require('../../../scripts/lib/deadline.cjs')
 const draft = require('../fed-series.devnet.draft.json')
@@ -12,6 +13,19 @@ function createFixtureConfig({ maker, resolver, time, reservationCap = '10000000
   config.execution = { ...config.execution, maker: maker.toBase58(), maxReservedMakerCollateralBaseUnits: reservationCap,
     pricingPolicy: { kind: 'fixture-fixed', longEntryYesPriceBaseUnits: '600000', shortEntryYesPriceBaseUnits: '580000', maxReferenceAgeSeconds: 15 } }
   return config
+}
+
+function createApprovedConfig(options) {
+  const config = createFixtureConfig(options)
+  config.status = 'approved'
+  config.execution.pricingPolicy = { kind: 'predict-fee-aware', makerBufferBaseUnits: '1000', maxReferenceAgeSeconds: 15 }
+  return config
+}
+
+function curveMarket(z = 0, liquidity = 100_000_000) {
+  const base = z * capitalPhi(z) + phi(z)
+  return { yes: liquidity * (base - z), no: liquidity * base, liquidity,
+    yesPriceBaseUnits: BigInt(Math.round(capitalPhi(z) * Number(ONE_USDC))) }
 }
 
 function createFixture({ reservationCap } = {}) {
@@ -55,6 +69,8 @@ function createFixture({ reservationCap } = {}) {
     },
     getRent: async () => ({ positionRent, vaultRent }),
     getLatestBlockhash: async () => ({ blockhash, lastValidBlockHeight }),
+    readEscrows: async keys => ({ slot: state.slot, chainTime: state.time,
+      accounts: keys.map(key => state.positions.get(String(key)) ?? null) }),
     isBlockhashValid: async hash => hash === blockhash && state.height <= lastValidBlockHeight,
     getFee: async message => fee(message),
     send: async bytes => {
@@ -107,4 +123,4 @@ function createFixture({ reservationCap } = {}) {
   return { config, maker, resolver, wallet, chain, state, balance, now: () => state.time }
 }
 
-module.exports = { createFixtureConfig, createFixture }
+module.exports = { createFixtureConfig, createApprovedConfig, curveMarket, createFixture }

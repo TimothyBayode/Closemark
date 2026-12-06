@@ -75,7 +75,7 @@ function decodePosition(data) {
   }
 }
 
-function calculateTwap(samples, start, end) {
+function calculateTwap(samples, start, end, { minimumReserveMicros = MIN_RESERVE_MICROS } = {}) {
   const ordered = []
   for (const sample of samples) {
     const previous = ordered.at(-1)
@@ -96,7 +96,7 @@ function calculateTwap(samples, start, end) {
     if (sample.time > cursor || until - sample.time > MAX_GAP_SECONDS) {
       throw new Error('Confirmed observations do not cover the settlement window')
     }
-    if (!Number.isFinite(sample.minReserve) || sample.minReserve < MIN_RESERVE_MICROS
+    if (!Number.isFinite(sample.minReserve) || sample.minReserve < minimumReserveMicros
         || !Number.isSafeInteger(sample.yesMicros) || sample.yesMicros < 0 || sample.yesMicros > Number(ONE_USDC)) {
       throw new Error('The PREDICT pool was closed or below the published liquidity minimum')
     }

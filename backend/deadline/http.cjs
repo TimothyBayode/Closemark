@@ -26,11 +26,11 @@ async function readJson(request) {
 }
 
 /**
- * `allowOrigin` is set when the browser loads the app from a different origin
- * than the service (for example a tunnel in front of the standalone server).
- * Same-origin mounts leave it null.
+ * Only the existing live mount uses CORS. The wallet pilot must keep its
+ * trusted-proxy and same-origin admission checks on all requests.
  */
-function createDeadlineHandler(service, { allowOrigin = null } = {}) {
+function createDeadlineHandler(service, { admission, allowOrigin = null } = {}) {
+  if (admission && allowOrigin) throw new TypeError('Wallet admission requires a same-origin mount without CORS')
   const headers = allowOrigin
     ? {
       'cache-control': 'no-store',
@@ -43,19 +43,44 @@ function createDeadlineHandler(service, { allowOrigin = null } = {}) {
     : { 'cache-control': 'no-store' }
   const json = (value, status = 200) => Response.json(value, { status, headers })
 
-  return async request => {
+  return async (request, clientIp) => {
     const path = new URL(request.url).pathname
     const { method } = request
-    if (method === 'OPTIONS') return new Response(null, { status: 204, headers })
+    if (!admission && method === 'OPTIONS') return new Response(null, { status: 204, headers })
     const series = /^\/api\/v1\/deadline\/series\/([a-z0-9-]+)$/.exec(path)
     const fill = /^\/api\/v1\/deadline\/quotes\/([a-z0-9-]+)\/fill$/.exec(path)
+    const position = /^\/api\/v1\/deadline\/positions\/([1-9A-HJ-NP-Za-km-z]{32,44})(?:\/(evidence|claim-transaction|refund-transaction))?$/.exec(path)
     try {
+      admission?.checkRequest(request, clientIp)
+      if (admission && method === 'POST') {
+        if (path === '/api/v1/deadline/auth/challenge') return json(admission.challenge(await readJson(request), clientIp), 201)
+        if (path === '/api/v1/deadline/auth/session') return json(admission.session(await readJson(request), clientIp), 201)
+      }
       if (series && method === 'GET') return json(await service.getSeries(series[1]))
-      if (path === '/api/v1/deadline/quotes' && method === 'POST') return json(await service.quote(await readJson(request)), 201)
-      if (fill && method === 'GET') return json(await service.getFill(fill[1]))
+      if (path === '/api/v1/deadline/quotes' && method === 'POST') {
+        const trader = admission?.wallet(request)
+        const body = await readJson(request)
+        admission?.checkQuote(trader, body.trader, clientIp)
+        return json(await service.quote(body), 201)
+      }
+      if (fill && method === 'GET') return json(await service.getFill(fill[1], admission?.wallet(request)))
       if (fill && method === 'POST') {
-        const result = await service.fill(fill[1], await readJson(request))
+        const trader = admission?.wallet(request)
+        const result = await service.fill(fill[1], await readJson(request), trader)
         return json(result, result.status === 'pending' ? 202 : 200)
+      }
+      if (position) {
+        const [, key, action] = position
+        if (method === 'GET' && !action) return json(await service.getPosition(key))
+        if (method === 'GET' && action === 'evidence') return json(await service.getEvidence(key))
+        if (method === 'POST' && (action === 'claim-transaction' || action === 'refund-transaction')) {
+          const sessionWallet = admission?.wallet(request)
+          const { wallet } = await readJson(request)
+          if (sessionWallet && wallet !== sessionWallet) {
+            throw new DeadlineError(403, 'WALLET_MISMATCH', 'Use the signed-in wallet to prepare the transaction')
+          }
+          return json(await service.preparePositionAction(key, action === 'claim-transaction' ? 'claim' : 'refund', wallet))
+        }
       }
       return json({ error: { code: 'NOT_FOUND', message: 'Unknown endpoint' } }, 404)
     } catch (error) {
@@ -65,4 +90,4 @@ function createDeadlineHandler(service, { allowOrigin = null } = {}) {
   }
 }
 
-module.exports = { createDeadlineHandler }
+module.exports = { createDeadlineHandler, MAX_BODY_BYTES }
