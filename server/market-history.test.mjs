@@ -3,8 +3,9 @@ import test from 'node:test'
 import { HISTORY_PATH, createMarketHistoryHandler, openMarketHistory } from './market-history.mjs'
 
 const POOL = '4agFD9gMMkMZQxnJQZY5LSf5wyzgQgisG3Eanj1J4Qeq'
+const WEBSITE = 'https://closemark.example'
 
-function setup({ samples = [], now = () => 1_800 } = {}) {
+function setup({ samples = [], now = () => 1_800, allowOrigin } = {}) {
   const store = openMarketHistory(':memory:')
   const calls = []
   let clock = now()
@@ -14,7 +15,7 @@ function setup({ samples = [], now = () => 1_800 } = {}) {
     if (value instanceof Error) throw value
     return value
   }
-  const handler = createMarketHistoryHandler({ store, sample, now: () => clock })
+  const handler = createMarketHistoryHandler({ store, sample, now: () => clock }, { allowOrigin })
   return {
     store,
     calls,
@@ -29,14 +30,45 @@ test('a confirmed sample is stored and served as an ascending series', async t =
   const app = setup({ samples: [{ time: 1_000, slot: 12, priceBaseUnits: 442_500 }] })
   t.after(() => app.store.close())
 
-  const response = await app.request()
+  const response = await app.request(undefined, { headers: { origin: WEBSITE } })
   assert.equal(response.status, 200)
+  assert.equal(response.headers.get('access-control-allow-origin'), null)
   const body = await response.json()
   assert.deepEqual(body.samples, [{ t: 1_000, slot: 12, p: 442_500 }])
   assert.equal(body.source, 'predict-confirmed-samples')
   assert.equal(body.lastSampledAt, 1_000)
   assert.equal(body.warning, null)
   assert.deepEqual(app.calls, [POOL])
+})
+
+test('history CORS allows only the configured website origin', async t => {
+  const app = setup({
+    allowOrigin: `${WEBSITE}/`,
+    samples: [{ time: 1_000, slot: 12, priceBaseUnits: 442_500 }],
+  })
+  t.after(() => app.store.close())
+
+  const allowed = await app.request(undefined, { headers: { origin: WEBSITE, accept: 'application/json' } })
+  assert.equal(allowed.status, 200)
+  assert.equal(allowed.headers.get('access-control-allow-origin'), WEBSITE)
+  assert.equal(allowed.headers.get('access-control-allow-credentials'), null)
+  assert.equal(allowed.headers.get('vary'), 'Origin')
+  assert.deepEqual((await allowed.json()).samples, [{ t: 1_000, slot: 12, p: 442_500 }])
+
+  const unapproved = await app.request(undefined, { headers: { origin: 'https://other.example' } })
+  assert.equal(unapproved.headers.get('access-control-allow-origin'), null)
+  assert.equal(unapproved.headers.get('vary'), 'Origin')
+
+  const invalid = await app.request('pool=invalid', { headers: { origin: WEBSITE } })
+  assert.equal(invalid.status, 400)
+  assert.equal(invalid.headers.get('access-control-allow-origin'), WEBSITE)
+  assert.equal((await invalid.json()).error.code, 'INVALID_POOL')
+})
+
+test('history CORS rejects a wildcard or URL that is not a single HTTP origin', () => {
+  for (const allowOrigin of ['*', 'null', `${WEBSITE}/portfolio`, `${WEBSITE}?mode=all`, 'https://name@closemark.example']) {
+    assert.throws(() => createMarketHistoryHandler({}, { allowOrigin }), /must be a single HTTP\(S\) origin/)
+  }
 })
 
 test('sampling is throttled, and a repeated block second overwrites instead of duplicating', async t => {

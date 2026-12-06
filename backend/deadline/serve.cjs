@@ -47,7 +47,10 @@ async function main() {
   // The chart samples the same confirmed devnet reads. Sampling is driven by
   // requests here, so the standalone server does not need the market catalog.
   const historyStore = openMarketHistory(process.env.CLOSEMARK_MARKET_DB ?? '.data/market-history.sqlite')
-  const history = createMarketHistoryHandler({ store: historyStore, sample: createDevnetSampler() })
+  const history = createMarketHistoryHandler(
+    { store: historyStore, sample: createDevnetSampler() },
+    { allowOrigin: process.env.CLOSEMARK_MARKET_HISTORY_ALLOWED_ORIGIN },
+  )
   const route = request => (request.url ?? '').startsWith('/api/v1/markets/history') ? history : handler
 
   const server = http.createServer((request, response) => {
