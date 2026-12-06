@@ -61,14 +61,10 @@ export interface Fill {
   error: { code: string; message: string } | null
 }
 
-/**
- * Settlement and position reads are a proposed extension of the quote service
- * (see backend/deadline/positions-read-api.md). The ticket renders "not
- * published yet" until the route answers, so nothing invents a live position.
- */
 export interface Settlement {
   markBaseUnits: UInt
-  settledAt: UnixSeconds
+  /** Null when the quote service has not seen the settlement transaction. */
+  settledAt: UnixSeconds | null
   transactionSignature: string | null
   /** SHA-256 of the canonical observation JSON the resolver signed over. */
   observationHash: string
@@ -88,13 +84,17 @@ export interface Position {
   seriesId: string
   trader: Address
   side: Side
+  status?: 'open' | 'settled' | 'refunded' | 'closed'
   quantity: UInt
   entryYesPriceBaseUnits: UInt
   traderCollateralBaseUnits: UInt
   makerCollateralBaseUnits: UInt
-  openedAt: UnixSeconds
+  openedAt: UnixSeconds | null
+  /** Whether an open position is still within its early-close window. */
+  closable?: boolean
   transactionSignature: string | null
   settlement: Settlement | null
+  close?: { priceBaseUnits: UInt; transactionSignature: string | null } | null
   claim: {
     claimable: boolean
     payoutBaseUnits: UInt | null
@@ -106,6 +106,24 @@ export interface Position {
     refunded: boolean
     refundSignature: string | null
   } | null
+}
+
+/**
+ * A firm, wallet-bound offer to end one open position at an agreed mark. The
+ * maker takes the other side, so both participants sign the transaction.
+ */
+export interface CloseQuote {
+  quoteId: string
+  seriesId: string
+  positionAddress: Address
+  trader: Address
+  side: Side
+  quantity: UInt
+  closeYesPriceBaseUnits: UInt
+  payoutBaseUnits: UInt
+  expiresAt: UnixSeconds
+  lastValidBlockHeight: number
+  transactionBase64: string
 }
 
 export interface PositionsResponse {
@@ -172,6 +190,14 @@ export const ERROR_COPY: Record<string, string> = {
   ALREADY_CLAIMED: 'This position has already paid out.',
   CLAIM_EXPIRED: 'The claim transaction expired. Request a new one.',
   REFUND_NOT_DUE: 'The refund window opens after the observation window closes.',
+  POSITION_NOT_FOUND: 'No position matches this series at that address.',
+  POSITION_WALLET_MISMATCH: 'Only a wallet in this position can close or claim it.',
+  POSITION_NOT_OPEN: 'This position is already settled, closed or refunded.',
+  CLOSE_NOT_OPEN: 'Early close is only available until the observation window ends.',
+  CLOSE_UNAVAILABLE: 'Early close needs the escrow program upgrade. Nothing was submitted.',
+  CLOSE_REJECTED: 'The close transaction did not pass preflight. Nothing was submitted.',
+  CLOSE_PENDING: 'A close for this position is already awaiting confirmation.',
+  CLOSE_FEE_TOO_HIGH: 'The wallet added a priority fee above the maker’s limit. Lower the fee in your wallet and try again.',
 }
 
 export function errorMessage(error: unknown): string {
@@ -230,6 +256,21 @@ export const deadline = {
 
   getPositions: (trader: Address, seriesId = SERIES_ID) =>
     request<PositionsResponse>(`/positions?trader=${encodeURIComponent(trader)}&seriesId=${encodeURIComponent(seriesId)}`),
+
+  /** Quotes an early close of one open position at the maker's current bid/ask. */
+  requestCloseQuote: (positionAddress: Address, trader: Address) =>
+    request<CloseQuote>('/close-quotes', {
+      method: 'POST',
+      body: JSON.stringify({ seriesId: SERIES_ID, trader, positionAddress }),
+    }),
+
+  submitClose: (quoteId: string, signedTransactionBase64: string) =>
+    request<Fill>(`/close-quotes/${quoteId}/fill`, {
+      method: 'POST',
+      body: JSON.stringify({ signedTransactionBase64 }),
+    }),
+
+  getCloseFill: (quoteId: string) => request<Fill>(`/close-quotes/${quoteId}/fill`),
 
   /** Builds the wallet-signed payout (or refund) transaction for one position. */
   requestClaim: (positionAddress: Address, trader: Address) =>

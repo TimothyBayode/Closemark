@@ -4,6 +4,7 @@ import type { Wallet, WalletAccount } from '@wallet-standard/base'
 import type { StandardConnectFeature, StandardDisconnectFeature, StandardEventsFeature } from '@wallet-standard/features'
 import type { SolanaSignTransactionFeature } from '@solana/wallet-standard-features'
 import { PublicKey, Transaction, VersionedTransaction } from '@solana/web3.js'
+import { preservesLegacyMessage } from '@/lib/legacy-wallet-transaction'
 import type { PredictWallet } from '@/lib/predict-market'
 
 const CHAIN = 'solana:devnet'
@@ -24,6 +25,36 @@ function devnetAccount(accounts: readonly WalletAccount[]) {
   return accounts.find(account => account.chains.includes(CHAIN) && account.features.includes('solana:signTransaction'))
 }
 
+function toBase64(bytes: Uint8Array) {
+  let binary = ''
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
+  }
+  return btoa(binary)
+}
+
+/** Dev-only evidence when a signature changes bytes we did not allow. */
+function reportWalletMismatch(wallet: SolanaWallet, sent: Transaction | VersionedTransaction, received: Transaction | VersionedTransaction, before: Uint8Array, after: Uint8Array) {
+  if (!import.meta.env.DEV) return
+  let firstDifferingByte = -1
+  for (let index = 0; index < Math.min(before.length, after.length); index += 1) {
+    if (before[index] !== after[index]) { firstDifferingByte = index; break }
+  }
+  const programIds = (value: Transaction | VersionedTransaction) => (value instanceof Transaction
+    ? value.instructions.map(instruction => instruction.programId.toBase58())
+    : value.message.compiledInstructions.map(instruction => value.message.staticAccountKeys[instruction.programIdIndex]?.toBase58() ?? 'unknown'))
+  console.error('[wallet] the wallet changed the transaction while signing', {
+    wallet: wallet.name,
+    beforeLength: before.length,
+    afterLength: after.length,
+    firstDifferingByte,
+    beforePrograms: programIds(sent),
+    afterPrograms: programIds(received),
+    beforeBase64: toBase64(before),
+    afterBase64: toBase64(after),
+  })
+}
+
 export function walletSigner(wallet: SolanaWallet, account: WalletAccount): PredictWallet {
   async function signTransaction<T extends Transaction | VersionedTransaction>(transaction: T): Promise<T> {
     const legacy = transaction instanceof Transaction
@@ -34,6 +65,16 @@ export function walletSigner(wallet: SolanaWallet, account: WalletAccount): Pred
     const result = legacy ? Transaction.from(signed.signedTransaction) : VersionedTransaction.deserialize(signed.signedTransaction)
     const signedMessage = result instanceof Transaction ? result.serializeMessage() : result.message.serialize()
     if (message.length !== signedMessage.length || message.some((byte, index) => byte !== signedMessage[index])) {
+      // Wallets may append a compute-budget instruction (priority fee or CU
+      // limit) while signing. That cannot move funds, so accept exactly that
+      // change; anything else means the approved transaction was altered.
+      if (legacy && result instanceof Transaction && preservesLegacyMessage(message, result)) {
+        if (import.meta.env.DEV) {
+          console.info('[wallet] kept the added compute-budget instruction from', wallet.name)
+        }
+        return result as T
+      }
+      reportWalletMismatch(wallet, transaction, result, message, signedMessage)
       throw new Error('The wallet changed the transaction. Refresh the quote and try again.')
     }
     return result as T

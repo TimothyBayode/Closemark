@@ -4,7 +4,7 @@ import { PublicKey } from '@solana/web3.js'
 import { Button } from '@/components/ui/button'
 import { useDevnetWallet, walletSigner } from '@/hooks/use-devnet-wallet'
 import {
-  formatTokenAmount, parseTokenAmount, quoteSpot, QUOTE_LIFETIME_MS, readSpotBalances, submitSpotTrade, swapExplorer,
+  DevnetRateLimitError, formatTokenAmount, parseTokenAmount, quoteSpot, QUOTE_LIFETIME_MS, readSpotBalances, submitSpotTrade, swapExplorer,
   type PredictMarket, type OrderAction, type Outcome, type SpotBalances,
 } from '@/lib/predict-market'
 import { cn } from '@/lib/utils'
@@ -27,8 +27,9 @@ export function SpotTradeTicket({ market, refreshMarket }: { market: PredictMark
     let current = true
     readSpotBalances(new PublicKey(account.publicKey), market).then(balances => {
       if (current) setFunds({ address: account.address, balances })
-    }).catch(() => {
-      if (current) setFunds({ address: account.address, error: 'Wallet balances could not be loaded.' })
+    }).catch(error => {
+      if (current) setFunds({ address: account.address, error: error instanceof DevnetRateLimitError
+        ? error.message : 'Wallet balances could not be loaded. Refresh the market to retry.' })
     })
     return () => { current = false }
   }, [account, market, result])
@@ -130,7 +131,7 @@ export function SpotTradeTicket({ market, refreshMarket }: { market: PredictMark
             onClick={() => void submit()} className="w-full">
             {busy ? <><Loader2 className="animate-spin" /> Confirming swap…</> : label}
           </Button>
-          {balanceResult?.error && <p className="mt-2 text-xs text-warning">{balanceResult.error} Refresh the market to retry.</p>}
+          {balanceResult?.error && <p className="mt-2 text-xs text-warning">{balanceResult.error}</p>}
           {needsSol && <p className="mt-2 text-xs text-warning">Add <a href="https://faucet.solana.com/" target="_blank" rel="noreferrer" className="underline">devnet SOL</a> for transaction fees.</p>}
           {insufficient && <p className="mt-2 text-xs text-warning">Insufficient {inputUnit} in this wallet.</p>}
           {action === 'buy' && balances?.musdc === 0n && <a className="mt-2 inline-block text-xs text-primary hover:underline" href="https://pm-amm-devnet.vercel.app/" target="_blank" rel="noreferrer">Get test mUSDC from PREDICT</a>}

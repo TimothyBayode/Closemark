@@ -15,8 +15,9 @@ function matchState(account, key, { config, program, reference, makerKey, resolv
   try { state = decodePosition(Buffer.from(account.data)) } catch { return null }
   const { long, short, claims, status, quantity, entry, settlement, observationsHash } = state
   const hashIsSet = observationsHash.some(byte => byte !== 0)
-  if (!['open', 'settled', 'refunded'].includes(status) || claims > 3 || (status === 'open' && claims !== 0)
-      || (status === 'settled' ? settlement > ONE_USDC || !hashIsSet : settlement !== 0n || hashIsSet)
+  const priceIsSet = status === 'settled' || status === 'closed'
+  if (!['open', 'settled', 'refunded', 'closed'].includes(status) || claims > 3 || (status === 'open' && claims !== 0)
+      || (priceIsSet ? settlement > ONE_USDC || hashIsSet !== (status === 'settled') : settlement !== 0n || hashIsSet)
       || quantity < 1n || quantity > maxQuantity || entry < 1n || entry >= ONE_USDC
       || !state.reference.equals(reference) || !state.resolver.equals(resolver)
       || long.equals(short) || long.equals(resolver) || short.equals(resolver)
@@ -27,8 +28,8 @@ function matchState(account, key, { config, program, reference, makerKey, resolv
   return state
 }
 
-async function readPositions(terms, chain, addresses, options) {
-  if (!['fixture', 'approved'].includes(terms.config.status)) throw positionNotFound()
+async function readPositions(terms, chain, addresses, options, { tolerant = false } = {}) {
+  if (!['fixture', 'approved', 'live'].includes(terms.config.status)) throw positionNotFound()
   const keys = addresses.map(walletAddress)
   if (!keys.length || keys.some(key => !key) || new Set(addresses).size !== keys.length) {
     throw new DeadlineError(400, 'INVALID_REQUEST', 'Expected distinct position addresses')
@@ -39,7 +40,9 @@ async function readPositions(terms, chain, addresses, options) {
   if (!isSecond(slot) || slot < (options?.minContextSlot ?? 0) || !isSecond(chainTime) || accounts?.length !== keys.length) throw rpcUnavailable()
   return keys.map((key, index) => {
     const state = matchState(accounts[index], key, terms)
-    if (!state) throw positionNotFound()
+    // A listing read skips an address the escrow program does not hold (yet,
+    // or any more); a single-position read must say so instead.
+    if (!state) return tolerant ? null : (() => { throw positionNotFound() })()
     return { key, state, slot, chainTime }
   })
 }
@@ -47,8 +50,10 @@ async function readPositions(terms, chain, addresses, options) {
 const sideOf = (state, wallet) => state.long.equals(wallet) ? 'long' : state.short.equals(wallet) ? 'short' : null
 const claimed = (state, side) => Boolean(state.claims & (side === 'long' ? 1 : 2))
 const refundEligible = ({ state, chainTime }) => state.status === 'open' && chainTime >= state.refundAfter
+const closeEligible = ({ state, chainTime }) => state.status === 'open' && chainTime < state.end
 const payout = (state, side, price) => state.quantity * (side === 'long' ? price : ONE_USDC - price)
-const exitPrice = state => state.status === 'settled' ? state.settlement : state.status === 'refunded' ? state.entry : null
+const exitPrice = state => state.status === 'settled' || state.status === 'closed' ? state.settlement
+  : state.status === 'refunded' ? state.entry : null
 
 function positionView({ config }, position) {
   const { key, state, slot, chainTime } = position
@@ -61,6 +66,7 @@ function positionView({ config }, position) {
     referencePool: String(state.reference), collateralMint: String(COLLATERAL), schedule: { ...config.schedule },
     quantity: String(state.quantity), entryYesPriceBaseUnits: String(state.entry),
     settlementYesPriceBaseUnits: settled ? String(state.settlement) : null,
+    closeYesPriceBaseUnits: state.status === 'closed' ? String(state.settlement) : null,
     observationsHash: settled ? state.observationsHash.toString('hex') : null,
     evidencePath: settled ? `/api/v1/deadline/positions/${key}/evidence` : null,
     refundEligible: refundEligible(position),
@@ -95,10 +101,122 @@ async function actionTransaction(chain, payer, instructions) {
   return new Transaction({ feePayer: payer, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight }).add(...instructions)
 }
 
-function createPositionService({ terms, chain, readEvidence }) {
-  const read = async key => (await readPositions(terms, chain, [key]))[0]
+function openedAt(record, config) {
+  if (Number.isSafeInteger(record?.createdAt)) return record.createdAt
+  // Quotes written before the service recorded createdAt still carry their
+  // expiry, which is issue time plus the configured TTL.
+  const ttl = config.execution?.quoteTtlSeconds
+  const expiresAt = record?.quote?.expiresAt
+  return Number.isSafeInteger(expiresAt) && Number.isSafeInteger(ttl) ? expiresAt - ttl : null
+}
+
+/**
+ * The listing shape the market page reads (`Position` in lib/deadline-quote.ts).
+ * Only values the chain holds are published: the settlement transaction and its
+ * timestamp are not recorded by the quote service, so they stay null.
+ */
+function positionSummary({ config }, record, position, wallet, closeReceipt) {
+  const { key, state } = position
+  const side = sideOf(state, wallet)
+  if (!side) return null
+  const settled = state.status === 'settled'
+  const closed = state.status === 'closed'
+  const price = exitPrice(state)
+  const traderCollateral = payout(state, side, state.entry)
+  const traderClaimed = claimed(state, side)
   return {
+    positionAddress: String(key),
+    seriesId: config.seriesId,
+    trader: String(wallet),
+    side,
+    status: state.status,
+    quantity: String(state.quantity),
+    entryYesPriceBaseUnits: String(state.entry),
+    traderCollateralBaseUnits: String(traderCollateral),
+    makerCollateralBaseUnits: String(state.quantity * ONE_USDC - traderCollateral),
+    openedAt: openedAt(record, config),
+    closable: closeEligible(position),
+    transactionSignature: typeof record?.transactionSignature === 'string' ? record.transactionSignature : null,
+    settlement: settled ? {
+      markBaseUnits: String(state.settlement),
+      settledAt: null,
+      transactionSignature: null,
+      observationHash: state.observationsHash.toString('hex'),
+      observations: null,
+      evidenceUrl: `/api/v1/deadline/positions/${key}/evidence`,
+    } : null,
+    close: closed ? {
+      priceBaseUnits: String(state.settlement),
+      transactionSignature: closeReceipt?.quote.closeYesPriceBaseUnits === String(state.settlement)
+        ? closeReceipt.transactionSignature : null,
+    } : null,
+    claim: {
+      claimable: (settled || closed) && !traderClaimed,
+      payoutBaseUnits: price === null ? null : String(payout(state, side, price)),
+      claimed: traderClaimed,
+      claimSignature: null,
+    },
+    refund: {
+      eligible: refundEligible(position),
+      refunded: state.status === 'refunded',
+      refundSignature: null,
+    },
+  }
+}
+
+function createPositionService({ terms, chain, store, readEvidence }) {
+  const read = async key => (await readPositions(terms, chain, [key]))[0]
+
+  function listedRecords(records, trader) {
+    const seen = new Set()
+    return records.filter(record => {
+      const { quote, status } = record ?? {}
+      // Close quotes share the table but are not openings; the position they
+      // close is already indexed by its own fill record.
+      if (record?.kind === 'close') return false
+      if (quote?.trader !== String(trader) || quote.seriesId !== terms.config.seriesId) return false
+      // A pending fill may still be landing; the escrow read decides whether
+      // the position exists. Failed and expired quotes are never listed.
+      if (status !== 'confirmed' && status !== 'pending') return false
+      if (!quote.positionAddress || seen.has(quote.positionAddress)) return false
+      seen.add(quote.positionAddress)
+      return true
+    })
+  }
+
+  return {
+    /** Position view for one address, including settlement and claims. */
     getPosition: async key => positionView(terms, await read(key)),
+
+    /**
+     * Every position one wallet holds in this series. Addresses are indexed by
+     * the quote store and each one is verified against the escrow program, so
+     * the listing never contains a position the chain does not hold.
+     */
+    async listPositions({ trader, seriesId } = {}, nowSeconds = Math.floor(Date.now() / 1000)) {
+      const wallet = walletAddress(trader)
+      if (!wallet) throw new DeadlineError(400, 'INVALID_REQUEST', 'Expected a wallet public address')
+      if (!store) throw new DeadlineError(501, 'POSITIONS_UNAVAILABLE', 'This mount does not publish positions')
+      if (seriesId && seriesId !== terms.config.seriesId) throw new DeadlineError(404, 'SERIES_NOT_FOUND', 'Unknown deadline series')
+      const all = store.all()
+      const records = listedRecords(all, wallet)
+      if (!records.length) return { positions: [], observedAt: nowSeconds }
+      const read = await readPositions(terms, chain, records.map(record => record.quote.positionAddress), undefined, { tolerant: true })
+      const closeReceipts = new Map(all.filter(record => record.kind === 'close' && record.status === 'confirmed')
+        .map(record => [record.quote.positionAddress, record]))
+      const positions = []
+      let observedAt = 0
+      for (const [index, position] of read.entries()) {
+        if (!position) continue
+        const summary = positionSummary(terms, records[index], position, wallet, closeReceipts.get(String(position.key)))
+        if (!summary) continue
+        positions.push(summary)
+        observedAt = Math.max(observedAt, position.chainTime)
+      }
+      positions.sort((a, b) => (b.openedAt ?? 0) - (a.openedAt ?? 0) || a.positionAddress.localeCompare(b.positionAddress))
+      return { positions, observedAt: observedAt || nowSeconds }
+    },
+
     async getEvidence(key) {
       const { state } = await read(key)
       const missing = () => new DeadlineError(404, 'EVIDENCE_NOT_FOUND', 'No settlement evidence has been published for this position')
@@ -125,4 +243,5 @@ function createPositionService({ terms, chain, readEvidence }) {
   }
 }
 
-module.exports = { readPositions, positionView, sideOf, claimed, walletAction, actionTransaction, createPositionService }
+module.exports = { readPositions, positionView, positionSummary, sideOf, claimed, closeEligible, payout,
+  walletAction, actionTransaction, createPositionService }

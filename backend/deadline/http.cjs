@@ -49,6 +49,7 @@ function createDeadlineHandler(service, { admission, allowOrigin = null } = {}) 
     if (!admission && method === 'OPTIONS') return new Response(null, { status: 204, headers })
     const series = /^\/api\/v1\/deadline\/series\/([a-z0-9-]+)$/.exec(path)
     const fill = /^\/api\/v1\/deadline\/quotes\/([a-z0-9-]+)\/fill$/.exec(path)
+    const closeFill = /^\/api\/v1\/deadline\/close-quotes\/([a-z0-9-]+)\/fill$/.exec(path)
     const position = /^\/api\/v1\/deadline\/positions\/([1-9A-HJ-NP-Za-km-z]{32,44})(?:\/(evidence|claim-transaction|refund-transaction))?$/.exec(path)
     try {
       admission?.checkRequest(request, clientIp)
@@ -57,6 +58,11 @@ function createDeadlineHandler(service, { admission, allowOrigin = null } = {}) 
         if (path === '/api/v1/deadline/auth/session') return json(admission.session(await readJson(request), clientIp), 201)
       }
       if (series && method === 'GET') return json(await service.getSeries(series[1]))
+      if (path === '/api/v1/deadline/positions' && method === 'GET') {
+        const { searchParams } = new URL(request.url)
+        if (!service.listPositions) return json({ error: { code: 'POSITIONS_UNAVAILABLE', message: 'The service does not publish positions yet' } }, 501)
+        return json(await service.listPositions({ trader: searchParams.get('trader'), seriesId: searchParams.get('seriesId') }))
+      }
       if (path === '/api/v1/deadline/quotes' && method === 'POST') {
         const trader = admission?.wallet(request)
         const body = await readJson(request)
@@ -67,6 +73,22 @@ function createDeadlineHandler(service, { admission, allowOrigin = null } = {}) 
       if (fill && method === 'POST') {
         const trader = admission?.wallet(request)
         const result = await service.fill(fill[1], await readJson(request), trader)
+        return json(result, result.status === 'pending' ? 202 : 200)
+      }
+      if ((path === '/api/v1/deadline/close-quotes' || closeFill)
+          && (!service.closeQuote || !service.closeFill || !service.getCloseFill)) {
+        return json({ error: { code: 'CLOSE_UNAVAILABLE', message: 'This mount does not support early close' } }, 501)
+      }
+      if (path === '/api/v1/deadline/close-quotes' && method === 'POST') {
+        const trader = admission?.wallet(request)
+        const body = await readJson(request)
+        admission?.checkQuote(trader, body.trader, clientIp)
+        return json(await service.closeQuote(body), 201)
+      }
+      if (closeFill && method === 'GET') return json(await service.getCloseFill(closeFill[1], admission?.wallet(request)))
+      if (closeFill && method === 'POST') {
+        const trader = admission?.wallet(request)
+        const result = await service.closeFill(closeFill[1], await readJson(request), trader)
         return json(result, result.status === 'pending' ? 202 : 200)
       }
       if (position) {

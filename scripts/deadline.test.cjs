@@ -10,7 +10,7 @@ const { Keypair, PublicKey, SystemProgram, Transaction } = require('@solana/web3
 const { LiteSVM, FailedTransactionMetadata } = require('litesvm')
 const {
   COLLATERAL, FED_POOL, PREDICT_PROGRAM, POSITION_LEN, ONE_USDC,
-  vaultAccounts, openInstruction, settleInstruction, refundInstruction, claimInstruction, decodePosition,
+  vaultAccounts, openInstruction, settleInstruction, refundInstruction, claimInstruction, closeInstruction, decodePosition,
   calculateTwap, hashObservations,
 } = require('./lib/deadline.cjs')
 const { createDeadlineHandler } = require('../backend/deadline/http.cjs')
@@ -75,15 +75,16 @@ function fixture({ shortBalance = 100, referenceCloses = 1_000 } = {}) {
   const svm = fundedEscrow({ program, reference, payer: long.publicKey, referenceCloses,
     wallets: [[long.publicKey, units(100)], [short.publicKey, units(shortBalance)]] })
 
-  function send(instructions, extraSigners, errorCode) {
+  function send(instructions, extraSigners, error) {
     svm.expireBlockhash()
     const tx = new Transaction({ feePayer: long.publicKey, recentBlockhash: svm.latestBlockhash() }).add(...instructions)
     tx.sign(long, ...extraSigners)
     const result = svm.sendTransaction(getTransactionDecoder().decode(tx.serialize()))
-    if (errorCode === undefined) assert.ok(!(result instanceof FailedTransactionMetadata), String(result))
+    if (error === undefined) assert.ok(!(result instanceof FailedTransactionMetadata), String(result))
     else {
       assert.ok(result instanceof FailedTransactionMetadata, 'Expected the instruction to be rejected')
-      assert.match(result.meta().logs().join('\n'), new RegExp(`custom program error: 0x${errorCode.toString(16)}(?:\\s|$)`))
+      const pattern = error instanceof RegExp ? error : new RegExp(`custom program error: 0x${error.toString(16)}(?:\\s|$)`)
+      assert.match(result.meta().logs().join('\n'), pattern)
     }
   }
 
@@ -105,6 +106,13 @@ function fixture({ shortBalance = 100, referenceCloses = 1_000 } = {}) {
     walletBalances: () => [balance(longAta), balance(shortAta)],
     mark: (error, signer = long, price = 520_000n) => send(
       [settleInstruction(program, position.publicKey, signer.publicKey, price, hash)], signer === long ? [] : [signer], error),
+    close: (error, expiresAt = 125) => send(
+      [closeInstruction(program, position.publicKey, long.publicKey, short.publicKey, 520_000n, expiresAt)], [short], error),
+    closeWithoutShortSignature: () => {
+      const instruction = closeInstruction(program, position.publicKey, long.publicKey, short.publicKey, 520_000n, 125)
+      instruction.keys[2].isSigner = false
+      send([instruction], [], /missing required signature|missing signature for instruction/i)
+    },
     refund: error => send([refundInstruction(program, position.publicKey)], [], error),
     longClaim: error => send([claimInstruction(program, position.publicKey, long.publicKey)], [], error),
     shortClaim: error => send([claimInstruction(program, position.publicKey, short.publicKey)], [short], error),
@@ -164,6 +172,42 @@ test('insufficient short collateral rolls back the long deposit', () => {
   round.setTime(100)
   round.open(1)
   assert.deepEqual(round.walletBalances(), [100n, 20n].map(units))
+})
+
+test('early close needs both participants and a valid expiry, then pays out once', () => {
+  const round = fixture()
+  round.setTime(100)
+  round.open()
+  round.closeWithoutShortSignature()
+  round.setTime(110)
+  round.close(11, 110)
+  assert.equal(round.state().status, 'open')
+  round.close()
+  round.close(6)
+  assert.equal(round.state().status, 'closed')
+  assert.equal(round.state().settlement, 520_000n)
+  assert.deepEqual(Array.from(round.state().observationsHash), Array(32).fill(0))
+
+  // An early close is final: the resolver and the refund path are refused.
+  round.setTime(130)
+  round.mark(6)
+  round.setTime(150)
+  round.refund(6)
+  round.longClaim()
+  round.shortClaim()
+  round.longClaim(8)
+  round.shortClaim(8)
+  assert.deepEqual(round.balances(), [92n, 108n, 0n].map(units))
+  assert.equal(round.state().claims, 3)
+})
+
+test('a close is refused once the observation window has ended', () => {
+  const round = fixture()
+  round.setTime(100)
+  round.open()
+  round.setTime(130)
+  round.close(11, 150)
+  assert.equal(round.state().status, 'open')
 })
 
 test('TWAP weights intervals and rejects gaps, thin pools and single observations', () => {
@@ -232,6 +276,17 @@ test('backend-generated transactions against the compiled escrow and SPL Token',
     isBlockhashValid: async hash => hash === svm.latestBlockhash(),
     getFee: async message => BigInt(message.header.numRequiredSignatures) * 5_000n,
     readEscrows: async keys => ({ slot: slot(), chainTime: now(), accounts: keys.map(escrowAccount) }),
+    simulateClose: async bytes => {
+      const transaction = decoder.decode(Buffer.from(bytes, 'base64'))
+      svm.withSigverify(false)
+      try {
+        const result = svm.simulateTransaction(transaction)
+        assert.ok(!(result instanceof FailedTransactionMetadata), String(result))
+        return { ok: true }
+      } finally {
+        svm.withSigverify(true)
+      }
+    },
     send: async bytes => {
       // Execute the backend's signed wire bytes, not a rebuilt test transaction.
       attempts.push({ signedBase64: bytes.toString('base64'), result: svm.sendTransaction(decoder.decode(bytes)) })
@@ -411,6 +466,60 @@ test('backend-generated transactions against the compiled escrow and SPL Token',
       const state = decodePosition(escrowAccount(position).data)
       assert.equal(state.claims, 3)
       assert.equal(tokenAccount(state.vault).amount, 0n)
+    }
+  })
+
+  await t.test('an early close pays both wallets atomically and can be retried across a restart', async () => {
+    setTime(svm, time)
+    function approve(quote) {
+      const tx = Transaction.from(Buffer.from(quote.transactionBase64, 'base64'))
+      tx.partialSign(trader)
+      return { signedTransactionBase64: tx.serialize({ requireAllSignatures: false }).toString('base64') }
+    }
+
+    for (const [side, traderPayout] of [['long', 5_800_000n], ['short', 4_000_000n]]) {
+      svm.expireBlockhash()
+      const entry = await post('/quotes', { seriesId: config.seriesId, trader: String(trader.publicKey), side, quantity: '10' })
+      assert.equal(entry.status, 201, JSON.stringify(entry.body))
+      const opened = await post(`/quotes/${entry.body.quoteId}/fill`, approve(entry.body))
+      assert.equal(opened.body.status, 'confirmed', JSON.stringify(opened.body))
+      const { positionAddress } = opened.body
+      const { vault } = vaultAccounts(program, new PublicKey(positionAddress))
+      const before = snapshot(vault)
+
+      svm.expireBlockhash()
+      const close = await post('/close-quotes', { seriesId: config.seriesId, trader: String(trader.publicKey), positionAddress })
+      assert.equal(close.status, 201, JSON.stringify(close.body))
+      assert.equal(close.body.payoutBaseUnits, String(traderPayout))
+      assert.deepEqual(snapshot(vault), before, 'a quote does not move funds')
+
+      const fillPath = `/close-quotes/${close.body.quoteId}/fill`
+      const signed = approve(close.body)
+      const submissions = attempts.length
+      loseResponse = true
+      const pending = await post(fillPath, signed)
+      assert.equal(pending.status, 202, JSON.stringify(pending.body))
+      const { result } = attempts.at(-1)
+      assert.ok(!(result instanceof FailedTransactionMetadata), String(result))
+      const after = snapshot(vault)
+      assert.equal(after.trader - before.trader, traderPayout)
+      assert.equal(after.maker - before.maker, units(10) - traderPayout)
+      assert.equal(after.vault, 0n)
+      assert.equal(after.traderSol, before.traderSol)
+      const position = decodePosition(escrowAccount(positionAddress).data)
+      assert.equal(position.status, 'closed')
+      assert.equal(position.claims, 3)
+
+      store.close()
+      store = null
+      startService()
+      loseResponse = false
+      const retry = await post(fillPath, signed)
+      assert.equal(retry.status, 200, JSON.stringify(retry.body))
+      assert.equal(retry.body.status, 'confirmed')
+      assert.equal(retry.body.transactionSignature, pending.body.transactionSignature)
+      assert.equal(attempts.length, submissions + 1)
+      assert.deepEqual(snapshot(vault), after)
     }
   })
 })

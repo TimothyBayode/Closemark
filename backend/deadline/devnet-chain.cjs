@@ -1,5 +1,5 @@
 const { ACCOUNT_SIZE, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync, unpackAccount, unpackMint } = require('@solana/spl-token')
-const { Connection, PublicKey, SYSVAR_CLOCK_PUBKEY, SystemProgram } = require('@solana/web3.js')
+const { Connection, PublicKey, SYSVAR_CLOCK_PUBKEY, SystemProgram, VersionedTransaction } = require('@solana/web3.js')
 const { COLLATERAL, ONE_USDC, POSITION_LEN, PREDICT_PROGRAM } = require('../../scripts/lib/deadline.cjs')
 const { COMMITMENT, assertDevnet, predictReader, readPredictMarket } = require('../../scripts/lib/devnet.cjs')
 const { isSecond, loadSeriesIdentity, loadApprovedSeries, loadSeries } = require('./series.cjs')
@@ -164,7 +164,7 @@ async function createDevnetChain({ config, program, reference }, connection, kin
       return { signatureStatus: 'pending', blockhashExpired: false, position: null, contextSlot: slot }
     }
     const observed = expiredAtSlot === null ? await readPosition(COMMITMENT, identitySlot) : await readPosition(FINALIZED, expiredAtSlot)
-    return { signatureStatus: 'missing', ...observed, blockhashExpired: expiredAtSlot !== null && !observed.position?.owner.equals(program) }
+    return { signatureStatus: 'missing', ...observed, blockhashExpired: expiredAtSlot !== null }
   }
 
   const reads = { identitySlot, readMarket, readFunding, getRent, getLatestBlockhash, isBlockhashValid, getFee, readEscrows, inspectFill }
@@ -178,7 +178,26 @@ async function createDevnetChain({ config, program, reference }, connection, kin
     if (signature !== expectedSignature) throw new DevnetReadError('RPC returned an unexpected fill signature')
   }
 
-  return Object.freeze({ kind, ...reads, send })
+  /**
+   * Preflights an early close without signatures. A deployed program that has
+   * no `close` instruction rejects the tag, which is reported as `unsupported`
+   * so the service can say so instead of handing the trader a doomed
+   * transaction.
+   */
+  async function simulateClose(transactionBase64) {
+    // web3.js accepts simulation options through VersionedTransaction, which
+    // also deserializes legacy messages without changing the signed bytes.
+    const tx = VersionedTransaction.deserialize(Buffer.from(transactionBase64, 'base64'))
+    const { context, value } = await connection.simulateTransaction(tx, {
+      ...confirmedRead, sigVerify: false,
+    })
+    requireSlot(context.slot, identitySlot)
+    if (!value.err) return { ok: true }
+    const [index, detail] = Array.isArray(value.err.InstructionError) ? value.err.InstructionError : []
+    return { ok: false, unsupported: index === 0 && detail === 'InvalidInstructionData' }
+  }
+
+  return Object.freeze({ kind, ...reads, send, simulateClose })
 }
 
 async function createDevnetReader({ config, connection = defaultConnection() }) {

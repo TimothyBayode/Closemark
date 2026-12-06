@@ -8,13 +8,19 @@ See the [Fed devnet quote/fill API](../../backend/deadline/quote-fill-api.md) fo
 
 ## Build and test
 
-Use Node 24 and Agave 4.4.2 with `cargo-build-sbf` on a host supported by LiteSVM. The local suite runs the compiled program for the protocol tests and for backend-generated long and short fills. It verifies one trader signature per fill, maker-funded rent and fees, both token debits and the vault credit, and retry after a lost response. It then settles one fill with a separate resolver, refunds the other through a fee payer who is not a participant, and executes each wallet-built claim against SPL Token. Both vaults end at zero. No devnet RPC or wallet is required.
+Use Node 24 and Agave 4.4.2 with `cargo-build-sbf` on a host supported by LiteSVM. The suite runs the compiled escrow and SPL Token for both sides' opens and early closes, independent resolver settlement, permissionless refund and once-only claims. It checks exact wallet and vault balances and retries after lost responses and a service restart. No devnet RPC or wallet is required.
 
 ```sh
 npm ci
 cargo build-sbf --manifest-path programs/deadline-escrow/Cargo.toml -- --locked
 npm run test:deadline
 ```
+
+## Early-close upgrade
+
+The upgraded program adds instruction `4`: both recorded participants sign a YES exit price and an expiry. The instruction finalizes an open position in `closed` state only before both the expiry and the observation-window end. The service co-signs the close and both payout claims in one transaction, so the wallet receives its payout when the close lands. The position address and account layout are unchanged, so positions opened by the original program can close after an in-place upgrade.
+
+The existing devnet deployment requires an upgrade by its current upgrade authority. Build and test the new binary above and upgrade the existing program ID to enable close for its positions. Until then, the close-quote preflight returns `CLOSE_UNAVAILABLE` before the wallet is asked to sign. See the [early-close API](../../backend/deadline/quote-fill-api.md#early-close).
 
 ## Run a devnet round
 

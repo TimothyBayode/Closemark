@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { useDeadlineSeries } from '@/hooks/use-deadline-series'
 import { formatCutoffIn, tradabilityFor } from '@/lib/deadline-freshness'
 import { usePredictMarkets } from '@/hooks/use-predict-markets'
+import { useRefreshFeedback } from '@/hooks/use-refresh-feedback'
 import { FED_MARKET_SLUG, MARKET_CATALOG } from '@/lib/market-catalog'
 import { TOKEN_SCALE } from '@/lib/predict-market'
 import { cn } from '@/lib/utils'
@@ -25,6 +26,7 @@ function futuresStateLabel(series: ReturnType<typeof useDeadlineSeries>) {
 
 export default function MarketsPage() {
   const { markets, error, loading, refresh } = usePredictMarkets(addresses)
+  const { refreshing, onRefresh } = useRefreshFeedback(refresh, loading)
   const fedListing = MARKET_CATALOG.find(market => market.slug === FED_MARKET_SLUG)
   const fedMarket = fedListing ? markets.get(fedListing.address) ?? null : null
   const referenceYesPriceBaseUnits = fedMarket?.yesPrice == null
@@ -59,8 +61,9 @@ export default function MarketsPage() {
               quote a long or short on the deadline future.
             </p>
           </div>
-          <Button type="button" variant="outline" disabled={loading} onClick={() => void refresh()}>
-            <RefreshCw className={cn(loading && 'animate-spin')} /> Refresh
+          <Button type="button" variant="outline" disabled={refreshing} aria-busy={refreshing} onClick={() => void onRefresh()}>
+            <RefreshCw className={refreshing ? 'motion-safe:animate-spin' : undefined} aria-hidden />
+            {refreshing ? 'Refreshing…' : 'Refresh'}
           </Button>
         </header>
 

@@ -10,9 +10,9 @@ import { SettlementEvidence } from '@/components/markets/settlement-evidence'
 import { SpotTradeTicket } from '@/components/markets/spot-trade-ticket'
 import { Button } from '@/components/ui/button'
 import { usePredictMarkets } from '@/hooks/use-predict-markets'
+import { useRefreshFeedback } from '@/hooks/use-refresh-feedback'
 import { FED_MARKET_SLUG, MARKET_CATALOG, type MarketListing } from '@/lib/market-catalog'
 import { marketExplorer } from '@/lib/predict-market'
-import { cn } from '@/lib/utils'
 import { formatMarketTime, formatOutcomePrice } from '@/utils/format'
 
 export default function MarketDetailPage() {
@@ -37,6 +37,7 @@ export default function MarketDetailPage() {
 function MarketDetail({ listing }: { listing: MarketListing }) {
   const addresses = useMemo(() => [listing.address], [listing.address])
   const { markets, error, loading, refresh } = usePredictMarkets(addresses)
+  const { refreshing, onRefresh } = useRefreshFeedback(refresh, loading)
   const [params] = useSearchParams()
   const market = markets.get(listing.address) ?? null
   const isFedMarket = listing.slug === FED_MARKET_SLUG
@@ -96,8 +97,9 @@ function MarketDetail({ listing }: { listing: MarketListing }) {
               {isFedMarket ? 'Follow the PREDICT market and see how a deadline contract would settle before the Fed decision.' : 'Follow the live PREDICT price and trade YES or NO shares on Solana devnet.'}
             </p>
           </div>
-          <Button type="button" variant="outline" disabled={loading} onClick={() => void refresh()}>
-            <RefreshCw className={cn(loading && 'animate-spin')} /> Refresh
+          <Button type="button" variant="outline" disabled={refreshing} aria-busy={refreshing} onClick={() => void onRefresh()}>
+            <RefreshCw className={refreshing ? 'motion-safe:animate-spin' : undefined} aria-hidden />
+            {refreshing ? 'Refreshing…' : 'Refresh'}
           </Button>
         </header>
 

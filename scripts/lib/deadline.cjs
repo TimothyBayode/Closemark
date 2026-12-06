@@ -52,6 +52,25 @@ function refundInstruction(program, position) {
   return new TransactionInstruction({ programId: program, keys: [meta(position, false, true)], data: Buffer.from([2]) })
 }
 
+/**
+ * An early close ends an open position at an agreed mark before the observation
+ * window ends. Both participants sign, so neither can force a price on the
+ * other; the escrow keeps paying out through `claim`.
+ */
+function closeInstruction(program, position, long, short, price, expiresAt) {
+  if (typeof price !== 'bigint' || price < 0n || price > ONE_USDC) throw new Error('Expected a close price between 0 and 1 mUSDC')
+  if (!Number.isSafeInteger(expiresAt) || expiresAt <= 0) throw new Error('Expected a close expiry in Unix seconds')
+  const data = Buffer.alloc(17)
+  data[0] = 4
+  data.writeBigUInt64LE(price, 1)
+  data.writeBigInt64LE(BigInt(expiresAt), 9)
+  return new TransactionInstruction({
+    programId: program,
+    data,
+    keys: [meta(position, false, true), meta(long, true), meta(short, true)],
+  })
+}
+
 function claimInstruction(program, position, trader) {
   const { authority, vault } = vaultAccounts(program, position)
   return new TransactionInstruction({
@@ -66,7 +85,7 @@ function decodePosition(data) {
   if (data.length !== POSITION_LEN || data[0] !== 1) throw new Error('Invalid Closemark position account')
   const address = offset => new PublicKey(data.subarray(offset, offset + 32))
   return {
-    status: ['uninitialized', 'open', 'settled', 'refunded'][data[1]],
+    status: ['uninitialized', 'open', 'settled', 'refunded', 'closed'][data[1]],
     claims: data[2], long: address(4), short: address(36), resolver: address(68),
     reference: address(100), vault: address(132), quantity: data.readBigUInt64LE(164), entry: data.readBigUInt64LE(172),
     cutoff: Number(data.readBigInt64LE(180)), start: Number(data.readBigInt64LE(188)),
@@ -114,6 +133,6 @@ function hashObservations(report) {
 
 module.exports = {
   COLLATERAL, PREDICT_PROGRAM, FED_POOL, POSITION_LEN, ONE_USDC, MAX_GAP_SECONDS, MIN_RESERVE_MICROS,
-  vaultAccounts, openInstruction, settleInstruction, refundInstruction, claimInstruction, decodePosition,
+  vaultAccounts, openInstruction, settleInstruction, refundInstruction, claimInstruction, closeInstruction, decodePosition,
   calculateTwap, hashObservations,
 }

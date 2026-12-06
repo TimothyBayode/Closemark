@@ -119,6 +119,14 @@
   * {
     @apply border-border;
   }
+  :where(button, a[href], input:is([type='button'], [type='submit'], [type='reset'], [type='checkbox'], [type='radio']), select, summary, label[for],
+    [role='button'], [role='link'], [role='menuitem'], [role='option'], [role='switch'], [role='tab']):not(:disabled, [aria-disabled='true']) {
+    cursor: pointer;
+  }
+  :disabled,
+  [aria-disabled='true'] {
+    cursor: default;
+  }
   body {
     @apply bg-background text-foreground;
     font-feature-settings: 'cv11', 'ss01';

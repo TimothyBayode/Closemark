@@ -49,7 +49,31 @@ export interface SpotQuote {
   minimum: bigint
 }
 
-const connection = new Connection(import.meta.env.VITE_SOLANA_RPC_URL || 'https://api.devnet.solana.com', COMMITMENT)
+export class DevnetRateLimitError extends Error {
+  constructor() {
+    super('Solana devnet is rate-limiting requests. Wait a moment and try again.')
+  }
+}
+
+let nextRpcRequestAt = 0
+const connection = new Connection(import.meta.env.VITE_SOLANA_RPC_URL || 'https://api.devnet.solana.com', {
+  commitment: COMMITMENT,
+  disableRetryOnRateLimit: true,
+  async fetch(input, options) {
+    if (Date.now() < nextRpcRequestAt) throw new DevnetRateLimitError()
+    const response = await fetch(input, options)
+    if (response.status === 429) {
+      // A cooldown shared by market, balance and swap requests prevents a
+      // busy public RPC from getting separate retry bursts from each caller.
+      const now = Date.now()
+      const retryAfter = response.headers.get('retry-after') ?? ''
+      const delay = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - now
+      nextRpcRequestAt = Math.max(nextRpcRequestAt, now + (Number.isFinite(delay) && delay > 0 ? delay : 10_000))
+      throw new DevnetRateLimitError()
+    }
+    return response
+  },
+})
 let verifiedCluster: Promise<void> | undefined
 
 function verifyDevnet() {
@@ -197,5 +221,12 @@ export async function submitSpotTrade(wallet: PredictWallet, displayed: SpotQuot
   if (balances[action === 'buy' ? 'musdc' : side] < displayed.amount) throw new Error('The wallet balance is too low for this trade.')
 
   // Keep the approved minimum from the ticket on-chain even if the reference changes before signing.
-  return clientFor(wallet).send.swap(new PublicKey(marketAddress), current.direction, Number(current.amount), Number(displayed.minimum))
+  try {
+    return await clientFor(wallet).send.swap(new PublicKey(marketAddress), current.direction, Number(current.amount), Number(displayed.minimum))
+  } catch (error) {
+    if (error instanceof DevnetRateLimitError) {
+      throw new Error('Solana devnet is rate-limiting requests. If you approved the swap, check your wallet activity before trying again.')
+    }
+    throw error
+  }
 }

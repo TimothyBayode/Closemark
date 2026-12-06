@@ -239,7 +239,9 @@ test('expiry needs a finalized root plus a fresh history and position check', as
   assert.deepEqual(rpc.calls.at(-1).options, { commitment: 'finalized', minContextSlot: 1_150 })
 
   rpc.state.position = info(program, Buffer.alloc(POSITION_LEN))
-  assert.equal((await chain.inspectFill(rpc.fill)).blockhashExpired, false)
+  // A close always starts with an existing account. Expiry is about the
+  // signature and blockhash; the service separately interprets the account.
+  assert.equal((await chain.inspectFill(rpc.fill)).blockhashExpired, true)
   rpc.state.position = info(SystemProgram.programId, Buffer.alloc(0))
   assert.equal((await chain.inspectFill(rpc.fill)).blockhashExpired, true)
   rpc.state.position = info(program, Buffer.alloc(POSITION_LEN))

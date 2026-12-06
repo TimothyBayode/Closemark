@@ -5,6 +5,7 @@ import { PageHeader, PageLayout } from '@/components/layout/page-layout'
 import { useMarketNews } from '@/hooks/use-market-news'
 import { usePredictMarkets } from '@/hooks/use-predict-markets'
 import { useDeadlineSeries } from '@/hooks/use-deadline-series'
+import { useRefreshFeedback } from '@/hooks/use-refresh-feedback'
 import { QUOTE_TTL_SECONDS, windowCopyFor } from '@/lib/deadline-freshness'
 import { MARKET_CATALOG, FED_MARKET_SLUG } from '@/lib/market-catalog'
 import { marketLabelFor, newsAge } from '@/lib/market-news'
@@ -37,6 +38,7 @@ const CALENDAR = [
 
 export default function FeedPage() {
   const news = useMarketNews()
+  const { refreshing, onRefresh } = useRefreshFeedback(news.refresh, news.loading)
   const { markets } = usePredictMarkets(addresses)
   const [filter, setFilter] = useState<'all' | string>('all')
   const [now, setNow] = useState(() => Date.now())
@@ -90,12 +92,13 @@ export default function FeedPage() {
             </span>
             <button
               type="button"
-              onClick={() => void news.refresh()}
-              disabled={news.loading}
+              onClick={() => void onRefresh()}
+              disabled={refreshing}
+              aria-busy={refreshing}
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <RefreshCw className={cn('size-3.5', news.loading && 'animate-spin')} aria-hidden />
-              {news.loading ? 'Refreshing…' : 'Refresh'}
+              <RefreshCw className={cn('size-3.5', refreshing && 'motion-safe:animate-spin')} aria-hidden />
+              {refreshing ? 'Refreshing…' : 'Refresh'}
             </button>
           </div>
         </header>

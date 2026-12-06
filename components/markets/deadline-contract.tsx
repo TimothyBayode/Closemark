@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { useDeadlineSeries } from '@/hooks/use-deadline-series'
 import { useDeadlineTrade } from '@/hooks/use-deadline-trade'
 import { useDevnetWallet, walletSigner } from '@/hooks/use-devnet-wallet'
+import { useRefreshFeedback } from '@/hooks/use-refresh-feedback'
 import { decodeBase64, encodeBase64 } from '@/lib/base64'
 import { tradabilityFor, QUOTE_TTL_SECONDS } from '@/lib/deadline-freshness'
 import { baseUnitsToCents, type Series, type Side } from '@/lib/deadline-quote'
@@ -43,6 +44,7 @@ export function DeadlineContract({ referencePrice, preselectedSide }: { referenc
     [referencePrice],
   )
   const series = useDeadlineSeries({ referenceYesPriceBaseUnits })
+  const { refreshing, onRefresh } = useRefreshFeedback(series.refresh, series.loading)
   const wallet = useDevnetWallet()
   const [side, setSide] = useState<Side>(preselectedSide ?? 'long')
   const [quantity, setQuantity] = useState('10')
@@ -86,7 +88,7 @@ export function DeadlineContract({ referencePrice, preselectedSide }: { referenc
     if (active.state !== 'open') return simulated ? 'The simulated series has closed.' : tradability.reason ?? 'No series is open for trading yet.'
     if (referenceYesPriceBaseUnits === null) return 'Waiting for a fresh PREDICT reference price.'
     if (!tradability.tradable) return tradability.reason
-    if (available === 0n) return 'No contracts are available right now.'
+    if (available === 0n) return simulated ? 'No contracts are available right now.' : 'The maker has no free collateral right now, so no contracts can be quoted.'
     if (size === null) return 'Enter a whole number of contracts.'
     if (size > available) return `At most ${available} contracts are available.`
     if (!simulated && !wallet.connected) return 'Connect a devnet wallet to trade.'
@@ -192,9 +194,10 @@ export function DeadlineContract({ referencePrice, preselectedSide }: { referenc
                   Preview the trade flow
                 </Button>
               )}
-              <button type="button" onClick={() => void series.refresh()}
-                className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">
-                <RefreshCw className={cn('size-3.5', series.loading && 'animate-spin')} /> Recheck the service
+              <button type="button" disabled={refreshing} aria-busy={refreshing} onClick={() => void onRefresh()}
+                className="inline-flex items-center gap-1.5 text-xs text-muted-foreground enabled:hover:text-foreground">
+                <RefreshCw className={cn('size-3.5', refreshing && 'motion-safe:animate-spin')} aria-hidden />
+                {refreshing ? 'Checking the service…' : 'Recheck the service'}
               </button>
             </div>
           </div>

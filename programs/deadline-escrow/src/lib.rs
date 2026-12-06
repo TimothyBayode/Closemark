@@ -32,6 +32,7 @@ const VERSION: u8 = 1;
 const OPEN: u8 = 1;
 const SETTLED: u8 = 2;
 const REFUNDED: u8 = 3;
+const CLOSED: u8 = 4;
 const STATUS: usize = 1;
 const CLAIMS: usize = 2;
 const BUMP: usize = 3;
@@ -61,6 +62,7 @@ enum EscrowError {
     AlreadyClaimed,
     InvalidVault,
     NotFinalized,
+    CloseExpired,
 }
 
 impl From<EscrowError> for ProgramError {
@@ -79,6 +81,7 @@ pub fn process_instruction(
         Some((&1, mark)) if mark.len() == 40 => settle(program_id, accounts, mark),
         Some((&2, [])) => refund(program_id, accounts),
         Some((&3, [])) => claim(program_id, accounts),
+        Some((&4, terms)) if terms.len() == 16 => close(program_id, accounts, terms),
         _ => Err(ProgramError::InvalidInstructionData),
     }
 }
@@ -185,6 +188,37 @@ fn settle(program_id: &Address, accounts: &[AccountView], mark: &[u8]) -> Progra
     Ok(())
 }
 
+// Both participants agree to end an open position early at one mark. The
+// escrow keeps the payout rule unchanged: `claim` pays the long `price` per
+// contract and the short the remainder. Both claims can run in the same
+// transaction. The signed quote cannot land past its expiry or the window end.
+fn close(program_id: &Address, accounts: &[AccountView], terms: &[u8]) -> ProgramResult {
+    let [position, long, short, ..] = accounts else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+    check_position_account(position, program_id)?;
+    let mut data = position.try_borrow_mut()?;
+    require_open(&data)?;
+    if !(long.is_signer() && short.is_signer()) {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+    if long.address() != &address_at(&data, LONG) || short.address() != &address_at(&data, SHORT) {
+        return Err(EscrowError::Unauthorized.into());
+    }
+    let mark = u64_at(terms, 0);
+    if mark > ONE_USDC {
+        return Err(EscrowError::InvalidTerms.into());
+    }
+    let expires_at = i64_at(terms, 8);
+    if Clock::get()?.unix_timestamp >= expires_at.min(i64_at(&data, WINDOW_END)) {
+        return Err(EscrowError::CloseExpired.into());
+    }
+
+    data[STATUS] = CLOSED;
+    data[SETTLEMENT_PRICE..OBSERVATIONS_HASH].copy_from_slice(&mark.to_le_bytes());
+    Ok(())
+}
+
 fn refund(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
     let [position, ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
@@ -211,7 +245,7 @@ fn claim(program_id: &Address, accounts: &[AccountView]) -> ProgramResult {
     let (side, amount, bump) = {
         let data = position.try_borrow()?;
         let price = match (data[0], data[STATUS]) {
-            (VERSION, SETTLED) => u64_at(&data, SETTLEMENT_PRICE),
+            (VERSION, SETTLED) | (VERSION, CLOSED) => u64_at(&data, SETTLEMENT_PRICE),
             (VERSION, REFUNDED) => u64_at(&data, ENTRY_PRICE),
             _ => return Err(EscrowError::NotFinalized.into()),
         };
