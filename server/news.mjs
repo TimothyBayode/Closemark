@@ -63,12 +63,17 @@ const TOPIC_RULES = [
 ]
 
 let cache = { at: 0, payload: null }
+let refreshInFlight = null
 
 function decodeEntities(value) {
   return value
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)))
+    .replace(/&#(x[0-9a-f]+|\d+);/gi, (_, reference) => {
+      const code = reference[0].toLowerCase() === 'x' ? Number.parseInt(reference.slice(1), 16) : Number(reference)
+      const valid = code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)
+      // Keep a broken reference from throwing away every headline in the feed.
+      return valid ? String.fromCodePoint(code) : '\uFFFD'
+    })
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
     .replace(/&nbsp;/g, ' ')
@@ -161,7 +166,11 @@ export async function getNews() {
   if (cache.payload && now - cache.at < CACHE_TTL_MS) {
     return { ...cache.payload, cached: true }
   }
+  refreshInFlight ??= refreshNews(now).finally(() => { refreshInFlight = null })
+  return refreshInFlight
+}
 
+async function refreshNews(now) {
   const results = await Promise.allSettled(FEEDS.map(readFeed))
   const items = []
   const failed = []
