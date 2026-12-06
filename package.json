@@ -20,6 +20,7 @@
     "test:deadline": "node --test scripts/deadline.test.cjs",
     "test:deadline:backend": "node --test backend/deadline/test/*.test.cjs",
     "test:market-history": "node --test server/market-history.test.mjs",
+    "test:portfolio": "node --test scripts/portfolio.test.mjs",
     "deadline:serve": "node backend/deadline/serve.cjs"
   },
   "dependencies": {

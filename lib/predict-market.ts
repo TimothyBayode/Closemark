@@ -2,7 +2,7 @@ import { AnchorProvider } from '@anchor-lang/core'
 import { PmAmmClient, SWAP_FEE_BPS, type MarketAccount, type SwapDirection } from '@pm-amm/sdk'
 import { capitalPhi, estimateSwapOutput, i80f48ToNumber, phi, priceFromReserves } from '@pm-amm/sdk/math'
 import { getAssociatedTokenAddressSync, unpackAccount } from '@solana/spl-token'
-import { Connection, PublicKey, SystemProgram } from '@solana/web3.js'
+import { Connection, PublicKey, SystemProgram, type AccountInfo } from '@solana/web3.js'
 
 const DEVNET_GENESIS = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
 const PROGRAM = new PublicKey('GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y')
@@ -37,6 +37,9 @@ export interface SpotBalances {
   yes: bigint
   no: bigint
 }
+
+/** Base units for each outcome; null means the account could not be read. */
+export type SpotHoldings = Record<Outcome, bigint | null>
 
 export interface SpotQuote {
   marketAddress: string
@@ -206,8 +209,36 @@ export async function readSpotBalances(owner: PublicKey, market: PredictMarket):
   await verifyDevnet()
   const addresses = [COLLATERAL, market.mints.yes, market.mints.no].map(mint => getAssociatedTokenAddressSync(mint, owner))
   const [wallet, ...tokenAccounts] = await connection.getMultipleAccountsInfo([owner, ...addresses], COMMITMENT)
-  const [musdc, yes, no] = tokenAccounts.map((account, i) => account ? unpackAccount(addresses[i], account).amount : 0n)
+  const [musdc, yes, no] = tokenAccounts.map((account, i) => tokenAccountAmount(addresses[i], account))
   return { sol: wallet?.lamports ?? 0, musdc, yes, no }
+}
+
+function tokenAccountAmount(address: PublicKey, account: AccountInfo<Buffer> | null) {
+  return account === null ? 0n : unpackAccount(address, account).amount
+}
+
+export async function readSpotHoldings(owner: PublicKey, addresses: readonly string[]): Promise<ReadonlyMap<string, SpotHoldings>> {
+  if (!addresses.length) return new Map()
+  // Holdings do not depend on whether the market is still taking trades.
+  const markets = [...(await readPredictMarkets(addresses)).values()]
+  if (!markets.length) return new Map()
+  const tokenAddresses = markets.flatMap(({ mints }) => [mints.yes, mints.no].map(mint => getAssociatedTokenAddressSync(mint, owner)))
+  const accounts = await connection.getMultipleAccountsInfo(tokenAddresses, {
+    commitment: COMMITMENT, minContextSlot: markets[0].slot,
+  })
+  if (accounts.length !== tokenAddresses.length) throw new Error('The RPC returned an incomplete token account batch.')
+
+  function readOutcome(index: number) {
+    try {
+      return tokenAccountAmount(tokenAddresses[index], accounts[index])
+    } catch {
+      return null
+    }
+  }
+
+  return new Map(markets.map((market, index) => [market.address, {
+    yes: readOutcome(index * 2), no: readOutcome(index * 2 + 1),
+  }]))
 }
 
 export async function submitSpotTrade(wallet: PredictWallet, displayed: SpotQuote) {
