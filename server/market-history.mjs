@@ -24,6 +24,17 @@ const json = (value, status = 200) => Response.json(value, {
   headers: { 'cache-control': 'no-store' },
 })
 
+function parseAllowedOrigin(value) {
+  const configured = value?.trim()
+  if (!configured) return null
+  let url
+  try { url = new URL(configured) } catch { /* Invalid origin. */ }
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.href !== `${url.origin}/`) {
+    throw new Error('CLOSEMARK_MARKET_HISTORY_ALLOWED_ORIGIN must be a single HTTP(S) origin without a path, query, fragment, or credentials.')
+  }
+  return url.origin
+}
+
 function isPool(value) {
   if (typeof value !== 'string' || value.length < 32 || value.length > 44) return false
   try {
@@ -87,7 +98,8 @@ export function createMarketHistoryHandler({
   sample,
   now = () => Math.floor(Date.now() / 1_000),
   minSampleIntervalSeconds = MIN_SAMPLE_INTERVAL_SECONDS,
-}) {
+}, { allowOrigin } = {}) {
+  const allowedOrigin = parseAllowedOrigin(allowOrigin)
   const attempts = new Map()
   const failures = new Map()
 
@@ -110,7 +122,7 @@ export function createMarketHistoryHandler({
     }
   }
 
-  return async function handler(request) {
+  async function handler(request) {
     const url = new URL(request.url)
     if (url.pathname !== HISTORY_PATH) return json({ error: { code: 'NOT_FOUND', message: 'Unknown endpoint' } }, 404)
     if (request.method !== 'GET') return json({ error: { code: 'METHOD_NOT_ALLOWED', message: 'Use GET for market history' } }, 405)
@@ -138,6 +150,16 @@ export function createMarketHistoryHandler({
       generatedAt: now(),
       warning: failures.get(pool) ?? null,
     })
+  }
+
+  if (!allowedOrigin) return handler
+  return async request => {
+    const response = await handler(request)
+    response.headers.append('vary', 'Origin')
+    if (request.headers.get('origin') === allowedOrigin) {
+      response.headers.set('access-control-allow-origin', allowedOrigin)
+    }
+    return response
   }
 }
 
