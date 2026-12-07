@@ -30,7 +30,7 @@ export function useTheme() {
     document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', theme)
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', theme === 'light' ? '#f7f8fa' : '#09090b')
+      ?.setAttribute('content', theme === 'light' ? '#f7f8fa' : '#000000')
   }, [theme])
 
   const toggle = useCallback(() => {

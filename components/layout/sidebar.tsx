@@ -4,7 +4,6 @@ import { Link, useLocation } from 'react-router-dom'
 import {
   Home,
   MessagesSquare,
-  Goal,
   TrendingUp,
   Briefcase,
   Trophy,
@@ -68,14 +67,22 @@ export function Sidebar({
       >
         {/* Brand */}
         <div className={cn('flex items-center py-4', collapsed ? 'justify-center px-2' : 'justify-between px-4')}>
-          <Link to="/" className={cn('flex items-center gap-2', collapsed && 'justify-center')} onClick={onClose}>
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/15 text-primary">
-              <Goal className="h-4 w-4" />
-            </span>
-            {collapsed ? null : (
-              <span className="text-[15px] font-semibold tracking-tight text-foreground">
-                Closemark
-              </span>
+          <Link
+            to="/"
+            aria-label="Closemark home"
+            className={cn('flex items-center', collapsed ? 'justify-center' : 'min-w-0')}
+            onClick={onClose}
+          >
+            {collapsed ? (
+              <>
+                <img src="/favicon.png" alt="Closemark" className="h-8 w-8 rounded-md object-contain light:hidden" />
+                <img src="/black.png" alt="Closemark" className="hidden h-8 w-8 rounded-md object-contain light:block" />
+              </>
+            ) : (
+              <>
+                <img src="/logo-dark-theme.png" alt="Closemark" className="h-6 w-auto max-w-[150px] object-contain light:hidden" />
+                <img src="/logo-light-theme.png" alt="Closemark" className="hidden h-6 w-auto max-w-[150px] object-contain light:block" />
+              </>
             )}
           </Link>
           <div className="flex items-center gap-1">

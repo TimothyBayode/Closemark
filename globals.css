@@ -46,7 +46,7 @@
 
 :root {
   color-scheme: dark;
-  --background: #09090b;
+  --background: #000000;
   --foreground: #e5e7eb;
   --surface: #111827;
   --card: #1a2333;
@@ -64,14 +64,14 @@
   --success: #22c55e;
   --warning: #facc15;
   --danger: #ef4444;
-  --border: rgba(255, 255, 255, 0.07);
+  --border: rgba(255, 255, 255, 0.16);
   --input: rgba(255, 255, 255, 0.1);
   --ring: #3b82f6;
   --radius: 0.625rem;
-  --sidebar: #09090b;
+  --sidebar: #000000;
   --sidebar-foreground: #8b93a7;
   --sidebar-accent: #16181d;
-  --sidebar-border: rgba(255, 255, 255, 0.06);
+  --sidebar-border: rgba(255, 255, 255, 0.14);
   --chart-1: #3b82f6;
   --chart-2: #22c55e;
   --chart-3: #facc15;
