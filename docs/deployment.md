@@ -130,12 +130,41 @@ Notes that matter:
 | `CLOSEMARK_MAKER_KEYPAIR` | local | Path to that array, e.g. `.keys/maker.json`. |
 | `CLOSEMARK_QUOTE_STORE` | yes in production | SQLite file. Blueprint: `/var/data/deadline-quotes.sqlite`. |
 | `CLOSEMARK_DEVNET_RPC_URL` | recommended | RPC for the service and the sampler. |
+| `CLOSEMARK_SOLANA_RPC_URL` | recommended | RPC the **browser** uses, served at `/runtime-config.js` so it needs no rebuild. Treat it as public and restrict the key by domain if the provider allows it. |
 | `CLOSEMARK_MARKET_DB` | yes in production | Chart sample SQLite file. Blueprint: `/var/data/market-history.sqlite`. |
 | `CLOSEMARK_MARKET_SAMPLER` | no | `0` disables background sampling. |
 | `CLOSEMARK_SAMPLE_POOLS` | no | Comma-separated pools; defaults to `MARKET_CATALOG`. |
 | `CLOSEMARK_MARKET_HISTORY_ALLOWED_ORIGIN` | no | CORS origin for the history route if the site is elsewhere. |
 | `CLOSEMARK_ALLOWED_ORIGIN` | no | CORS origin for the deadline API if the site is elsewhere. |
 | `CLOSEMARK_DISABLE_LIVE_SERIES` | no | Dev server only; keeps the draft view. |
+
+The browser's RPC comes from `/runtime-config.js`, generated at boot from
+`CLOSEMARK_SOLANA_RPC_URL`; it falls back to `VITE_SOLANA_RPC_URL` and then the
+public devnet endpoint. Set it on the host and reload — no image rebuild — which
+matters when the public endpoint rate-limits your visitors.
+
+### A dedicated RPC (OrbitFlare or similar)
+
+The public `api.devnet.solana.com` endpoint throttles by IP and is shared with
+everyone else on the internet, so a busy page or a background sampler will hit
+`429`s. A provider key fixes both sides, but they are configured separately:
+
+| Side | Variable | Used by |
+| --- | --- | --- |
+| Browser | `CLOSEMARK_SOLANA_RPC_URL` | Market reads, balances, spot transactions. Served in `/runtime-config.js`. |
+| Server | `CLOSEMARK_DEVNET_RPC_URL` | Quote pricing, position reads, the chart sampler. |
+
+Set both to the same endpoint and redeploy. Two constraints:
+
+- The browser value is **public** — it ships to every visitor and is visible in
+  the network tab. Use a key that can be restricted by domain/referrer if the
+  provider supports it, and rotate it if it is abused.
+- Never put a key in a committed file. Set it in the host's dashboard (Railway →
+  Variables) so it stays out of git and out of the image.
+
+When the browser RPC is `429`-limited, the app raises `DevnetRateLimitError` and
+backs off instead of retrying per component; a dedicated endpoint removes both
+the error and the cooldown pause before trades.
 
 `VITE_` variables are **public** and baked at build time:
 `VITE_SOLANA_RPC_URL`, `VITE_DEADLINE_API_URL`, `VITE_MARKET_HISTORY_URL` and

@@ -23,6 +23,7 @@ import { createGzip } from 'node:zlib'
 import { createServer } from 'node:http'
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { toWebRequest } from './node-request.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '..')
@@ -227,23 +228,11 @@ function healthRoute() {
 const postLimiter = createLimiter({ windowMs: 60_000, max: 30 })
 const readLimiter = createLimiter({ windowMs: 60_000, max: 120 })
 
-/** Handlers expect a Request with an absolute URL; Node hands us a path. */
-function absoluteRequest(request) {
-  const url = new URL(request.url, 'http://localhost')
-  if (url.href === request.url) return request
-  const init = { method: request.method, headers: request.headers }
-  if (request.method !== 'GET' && request.method !== 'HEAD') {
-    init.body = request.body
-    init.duplex = 'half'
-  }
-  return new Request(url, init)
-}
-
 async function route(request) {
   const url = new URL(request.url, 'http://localhost')
   const path = url.pathname
   const address = clientAddress(request)
-  const apiRequest = () => absoluteRequest(request)
+  const apiRequest = () => toWebRequest(request)
 
   if (path === '/api/health') return healthRoute()
   if (path === '/api/news') {
@@ -264,6 +253,21 @@ async function route(request) {
     const wait = readLimiter(`history:${address}`)
     if (wait !== true) return rateLimited(wait)
     return historyRoute(apiRequest())
+  }
+
+  if (path === '/runtime-config.js') {
+    // Served before the bundle runs; only the public RPC URL belongs here.
+    const config = {}
+    const rpc = process.env.CLOSEMARK_SOLANA_RPC_URL?.trim()
+    if (rpc) config.solanaRpcUrl = rpc
+    return Promise.resolve(new Response(`window.__CLOSEMARK_CONFIG__ = ${JSON.stringify(config)}\n`, {
+      status: 200,
+      headers: {
+        'content-type': 'text/javascript; charset=utf-8',
+        'cache-control': 'no-store',
+        ...securityHeaders,
+      },
+    }))
   }
 
   if (path.startsWith('/api/')) {

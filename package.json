@@ -22,6 +22,7 @@
     "test:deadline:backend": "node --test backend/deadline/test/*.test.cjs",
     "test:market-history": "node --test server/market-history.test.mjs",
     "test:news": "node --test server/news.test.mjs",
+    "test:production": "node --test server/node-request.test.mjs",
     "test:portfolio": "node --test scripts/portfolio.test.mjs",
     "deadline:serve": "node backend/deadline/serve.cjs"
   },
