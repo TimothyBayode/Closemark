@@ -192,6 +192,20 @@ or a missing `https://`); `ECONNREFUSED`/`UND_ERR_CONNECT_TIMEOUT` is a blocked
 or filtered connection; `HTTP_403` is the license's auth mode or region list.
 The value is never printed, because the URL carries the key.
 
+The same cause reaches further than the browser: the quote service, position
+reads and the chart sampler all use `CLOSEMARK_DEVNET_RPC_URL`, so a wrong value
+fails those with "could not reach the configured RPC endpoint (CODE)" and stops
+chart samples. To check the endpoint from the host that actually uses it:
+
+```sh
+curl -s https://<host>/api/rpc/diag
+# {"configured":true,"ok":true,"status":200,"slot":412345678,"ms":84,"code":null}
+```
+
+It sends one `getSlot` through the same path the server uses and reports the
+failure code, never the URL. Removing the variable and redeploying returns
+everything to the public devnet RPC — rate-limited, but working.
+
 While the provider is unreachable the proxy retries once against the public
 devnet RPC so pages still refresh, and `rpc.fallback` reads `true`. That is the
 same chain and the same data, only slower and rate-limited; it is a safety net,

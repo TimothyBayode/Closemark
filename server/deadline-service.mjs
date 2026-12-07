@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createRequire } from 'node:module'
+import { failureCode } from './rpc-proxy.mjs'
 
 export { handleNodeRequest } from './node-request.mjs'
 
@@ -80,8 +81,12 @@ async function connect() {
   const { createDeadlineHandler } = require('../backend/deadline/http.cjs')
   const { openQuoteStore } = require('../backend/deadline/store.cjs')
 
-  const chain = await createLiveDevnetExecutor({ config, maker }).catch(() => {
-    throw new Error('The quote service could not reach Solana devnet. Check CLOSEMARK_DEVNET_RPC_URL and network access.')
+  const chain = await createLiveDevnetExecutor({ config, maker }).catch(error => {
+    // Keep the cause: "ENOTFOUND" and "HTTP_403" mean very different fixes, and
+    // this message is shown in the UI and in /api/health.
+    const code = failureCode(error)
+    throw new Error(`The quote service could not reach the configured RPC endpoint (${code}).`
+      + ' Check CLOSEMARK_DEVNET_RPC_URL and network access.')
   })
   const store = openQuoteStore(process.env.CLOSEMARK_QUOTE_STORE ?? '.keys/deadline-quotes.sqlite')
   const service = createDeadlineService({ config, maker, chain, store })

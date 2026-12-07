@@ -276,6 +276,22 @@ async function route(request) {
     return historyRoute(apiRequest())
   }
 
+  if (path === '/api/rpc/diag') {
+    // One request answers "can this container reach the provider?" without
+    // exposing the endpoint, which carries the key.
+    const wait = readLimiter(`rpcdiag:${address}`)
+    if (wait !== true) return rateLimited(wait)
+    const upstream = process.env.CLOSEMARK_DEVNET_RPC_URL?.trim()
+    if (!upstream) {
+      return jsonResponse({ configured: false, error: 'CLOSEMARK_DEVNET_RPC_URL is not set; using the public RPC' })
+    }
+    const { probeRpc } = await import('./rpc-proxy.mjs')
+    const probe = await probeRpc({ url: upstream })
+    rpcHealth.lastError = probe.ok ? null : probe.code
+    if (probe.ok) rpcHealth.lastOkAt = Date.now()
+    return jsonResponse({ configured: true, ...probe })
+  }
+
   if (path === '/api/rpc') {
     const wait = rpcLimiter(`rpc:${address}`)
     if (wait !== true) return rateLimited(wait)
