@@ -56,6 +56,34 @@ It also rate-limits per caller: 30 writes and 120 reads per minute, with
 `429` and `retry-after`. Two limits apply because devnet RPC reads are the
 scarce resource.
 
+## Railway (free, no card)
+
+Railway's Free plan costs $0, needs no credit card, includes $5 of usage a
+month and allows one 0.5 GB volume per project — enough for both stores. The
+catch is that a free service **sleeps when idle**, so the first visit after a
+quiet period takes ~30–60 s to wake.
+
+1. Push the repo to GitHub, then Railway → **New Project → Deploy from GitHub
+   repo**. [`railway.json`](../railway.json) selects the Dockerfile and puts the
+   health check on `/api/health`.
+2. **Variables** (Settings → Variables):
+   - `CLOSEMARK_DEADLINE_CONFIG=backend/deadline/fed-series.devnet.live.json`
+   - `CLOSEMARK_QUOTE_STORE=/var/data/deadline-quotes.sqlite`
+   - `CLOSEMARK_MARKET_DB=/var/data/market-history.sqlite`
+   - `CLOSEMARK_MAKER_KEYPAIR_JSON` — the one-line array from `.keys/maker.json`
+   - `CLOSEMARK_DEVNET_RPC_URL` — your devnet RPC (optional but recommended)
+   Leave `PORT` alone; Railway injects it and the server binds `0.0.0.0`.
+3. **Volume**: add one volume mounted at `/var/data` (0.5 GB on Free). Reuse the
+   two store paths above, or the service will write to the container's
+   ephemeral filesystem and forget quotes on every redeploy.
+4. Open the generated `*.up.railway.app` URL and check
+   `/api/health` → `deadline.state: "live"`.
+
+Render's equivalent needs a paid Starter plan for the disk, so Railway Free is
+the cheaper path if a card is a blocker. Everything else in this document
+applies identically: the same environment variables, the same limits, and the
+same rule that production never simulates a fill.
+
 ## Render
 
 [`render.yaml`](../render.yaml) is a blueprint for a **Docker** web service on

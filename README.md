@@ -32,7 +32,7 @@ npm run build
 npm start            # PORT defaults to 8080
 ```
 
-[`render.yaml`](render.yaml) and the [`Dockerfile`](Dockerfile) deploy exactly that on Render with a persistent disk for quotes and chart history. Environment variables, the funded-maker checklist and the known limitations are in [docs/deployment.md](docs/deployment.md).
+[`railway.json`](railway.json) / [`render.yaml`](render.yaml) and the [`Dockerfile`](Dockerfile) deploy exactly that; Railway's Free plan needs no card and includes a 0.5 GB volume, while Render's disk requires the paid Starter plan. Environment variables, the funded-maker checklist and the known limitations are in [docs/deployment.md](docs/deployment.md).
 
 ## Checks
 

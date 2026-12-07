@@ -53,7 +53,7 @@ Once the shared series terms are agreed, this can be built in parallel with quot
 
 ## Deployment
 
-`npm start` runs [`server/production.mjs`](server/production.mjs): one Node 24 process serving `dist/` plus `/api/health`, `/api/news`, `/api/v1/deadline` and `/api/v1/markets/history` on one origin. [`Dockerfile`](Dockerfile) and [`render.yaml`](render.yaml) deploy it on Render (Starter plan, 1 GB disk at `/var/data`). Full setup, env vars and limitations: [docs/deployment.md](docs/deployment.md).
+`npm start` runs [`server/production.mjs`](server/production.mjs): one Node 24 process serving `dist/` plus `/api/health`, `/api/news`, `/api/v1/deadline` and `/api/v1/markets/history` on one origin. [`Dockerfile`](Dockerfile) plus either [`railway.json`](railway.json) (Railway Free, no card, 0.5 GB volume) or [`render.yaml`](render.yaml) (Render Starter, 1 GB disk) deploy it. Full setup, env vars and limitations: [docs/deployment.md](docs/deployment.md).
 
 - The maker key comes from `CLOSEMARK_MAKER_KEYPAIR_JSON` (a one-line 64-byte array) in the host's secret store, or from `CLOSEMARK_MAKER_KEYPAIR` locally. With no key the API serves real draft terms, `409 SERIES_NOT_OPEN` for quotes and `501` for positions; production never simulates a fill.
 - The disk holds `CLOSEMARK_QUOTE_STORE` and `CLOSEMARK_MARKET_DB`. Without them a restart forgets reservations and chart samples.
