@@ -1,93 +1,63 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { Link } from 'react-router-dom'
-import { ChevronLeft, ShieldCheck, Loader2 } from 'lucide-react'
+import { useState } from 'react'
+import { ShieldCheck } from 'lucide-react'
 import { PageLayout, PageHeader, TabBar } from '@/components/layout/page-layout'
 import { TeamCrest } from '@/components/shared/team-crest'
 import { StatusBadge } from '@/components/shared/status-badge'
 import { StatBar } from './stat-bar'
 import { MatchTimeline } from './match-timeline'
 import { MarketCard } from '@/components/shared/market-card'
-import { getCompetition, matchStats as mockStats, timeline as mockTimeline, getMarketsForMatch } from '@/mock'
-import { fetchOddsForFixture, fetchScoresForFixture } from '@/services'
-import type { Match, Market, MatchStat, TimelineEvent } from '@/types'
+import {
+  getCompetition,
+  getMarketsForMatch,
+  matchStats as mockStats,
+  timeline as mockTimeline,
+} from '@/mock'
+import type { Match } from '@/types'
 
-const tabs = ['Overview', 'Timeline', 'Statistics', 'Markets', 'Verification']
+const tabs = ['Overview', 'Activity', 'Statistics', 'Markets', 'Verification']
 
+/**
+ * Demo detail view for a sample event market. All values come from the mock
+ * dataset: nothing here quotes a live price or claims an on-chain settlement.
+ */
 export function MatchDetail({ match }: { match: Match }) {
   const [tab, setTab] = useState('Overview')
   const comp = getCompetition(match.competitionId)
-
-  const [marketsForMatch, setMarketsForMatch] = useState<Market[]>([])
-  const [marketsLoading, setMarketsLoading] = useState(false)
-
-  const [scoresData, setScoresData] = useState<{ stats: MatchStat[]; timeline: TimelineEvent[] } | null>(null)
-  const [scoresLoading, setScoresLoading] = useState(false)
-
-  const [validationData, setValidationData] = useState<{
-    merkleRoot: string
-    proofHash: string
-    block: number
-    status: string
-    verified: boolean
-  } | null>(null)
-  const [validationLoading, setValidationLoading] = useState(false)
-
-  useEffect(() => {
-    if (tab === 'Markets' && marketsForMatch.length === 0 && !marketsLoading) {
-      setMarketsLoading(true)
-      fetchOddsForFixture(match.id)
-        .then(setMarketsForMatch)
-        .catch(() => setMarketsForMatch(getMarketsForMatch(match.id)))
-        .finally(() => setMarketsLoading(false))
-    }
-  }, [tab, match.id, marketsForMatch.length, marketsLoading])
-
-  useEffect(() => {
-    if ((tab === 'Overview' || tab === 'Timeline' || tab === 'Statistics') && !scoresData && !scoresLoading) {
-      setScoresLoading(true)
-      fetchScoresForFixture(match.id)
-        .then(setScoresData)
-        .catch(() => setScoresData(null))
-        .finally(() => setScoresLoading(false))
-    }
-  }, [tab, match.id, scoresData, scoresLoading])
-
-  useEffect(() => {
-    if (tab !== 'Verification') return
-    setValidationLoading(true)
-    setValidationData({
-      merkleRoot: '0x8f2a4c9e…c41b7d2a',
-      proofHash: '0x3d9e1f77…77af0c19',
-      block: 284_119_402,
-      status: 'Confirmed',
-      verified: true,
-    })
-    setValidationLoading(false)
-  }, [tab])
+  const marketsForMatch = getMarketsForMatch(match.id)
 
   return (
     <PageLayout>
       <PageHeader />
 
-      {/* Scoreboard */}
+      <div className="border-b border-warning/30 bg-warning/10 px-4 py-2 text-center text-[11px] text-warning sm:text-xs">
+        Sample market · demo data for the planned event-market screens, not a live quote
+      </div>
+
+      {/* Market header */}
       <div className="border-b border-border px-4 py-6 sm:px-6">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 sm:gap-4">
-          <TeamBlock name={match.home.name} team={match.home} />
-          <div className="flex shrink-0 flex-col items-center gap-2">
-            <span className="flex items-center gap-1.5 whitespace-nowrap text-[11px] text-muted-foreground">
-              <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: comp?.color }} />
-              {comp?.name}
-            </span>
-            <div className="flex items-center gap-3 font-mono text-3xl font-semibold tabular-nums text-foreground sm:gap-4 sm:text-4xl">
-              <span>{match.status === 'upcoming' ? '–' : match.homeScore}</span>
-              <span className="text-muted-foreground">:</span>
-              <span>{match.status === 'upcoming' ? '–' : match.awayScore}</span>
+        <div className="mx-auto max-w-3xl">
+          <h1 className="mb-5 text-center text-lg font-semibold leading-snug text-foreground sm:text-xl">
+            {match.title ?? `${match.home.name} vs ${match.away.name}`}
+          </h1>
+          <div className="flex items-center justify-between gap-2 sm:gap-4">
+            <OutcomeBlock team={match.home} />
+            <div className="flex shrink-0 flex-col items-center gap-2">
+              <span className="flex items-center gap-1.5 whitespace-nowrap text-[11px] text-muted-foreground">
+                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: comp?.color }} />
+                {comp?.name}
+              </span>
+              <div className="flex items-center gap-2 font-mono text-3xl font-semibold tabular-nums text-foreground sm:gap-3 sm:text-4xl">
+                <span>{match.status === 'upcoming' ? '–' : `${match.homeScore}¢`}</span>
+                <span className="text-muted-foreground">/</span>
+                <span>{match.status === 'upcoming' ? '–' : `${match.awayScore}¢`}</span>
+              </div>
+              <StatusBadge status={match.status} minute={match.minute} kickoff={match.kickoff} />
             </div>
-            <StatusBadge status={match.status} minute={match.minute} kickoff={match.kickoff} />
+            <OutcomeBlock team={match.away} align="right" />
           </div>
-          <TeamBlock name={match.away.name} team={match.away} align="right" />
+          <p className="mt-5 text-center text-[11px] text-muted-foreground">{match.venue}</p>
         </div>
       </div>
 
@@ -96,14 +66,10 @@ export function MatchDetail({ match }: { match: Match }) {
       <div className="mx-auto max-w-3xl px-6 py-6">
         {tab === 'Overview' && (
           <div className="space-y-8">
-            <SectionBlock title="Key Statistics">
+            <SectionBlock title="Market statistics">
               <div className="space-y-4 rounded-lg border border-border bg-card p-5">
-                {scoresLoading ? (
-                  <div className="flex items-center justify-center py-4">
-                    <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-                  </div>
-                ) : match.status === 'upcoming' ? (
-                  (scoresData?.stats ?? mockStats).slice(0, 4).map((s) => (
+                {match.status === 'upcoming' ? (
+                  mockStats.slice(0, 4).map((s) => (
                     <div key={s.label}>
                       <div className="mb-1.5 flex items-center justify-between text-sm">
                         <span className="font-mono font-medium tabular-nums text-foreground">–</span>
@@ -116,47 +82,31 @@ export function MatchDetail({ match }: { match: Match }) {
                     </div>
                   ))
                 ) : (
-                  (scoresData?.stats ?? mockStats).slice(0, 4).map((s) => (
-                    <StatBar key={s.label} stat={s} />
-                  ))
+                  mockStats.slice(0, 4).map((s) => <StatBar key={s.label} stat={s} />)
                 )}
               </div>
             </SectionBlock>
             {match.status !== 'upcoming' && (
-              <SectionBlock title="Recent Events">
-                {scoresLoading ? (
-                  <div className="flex items-center justify-center py-4">
-                    <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-                  </div>
-                ) : (
-                  <MatchTimeline events={(scoresData?.timeline ?? mockTimeline).slice(0, 4)} />
-                )}
+              <SectionBlock title="Recent activity">
+                <MatchTimeline events={mockTimeline.slice(0, 4)} />
               </SectionBlock>
             )}
           </div>
         )}
 
-        {tab === 'Timeline' &&
+        {tab === 'Activity' &&
           (match.status === 'upcoming' ? (
             <div className="flex items-center justify-center rounded-lg border border-dashed border-border py-16">
-              <p className="text-sm text-muted-foreground">Match not started</p>
-            </div>
-          ) : scoresLoading ? (
-            <div className="flex items-center justify-center py-16">
-              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+              <p className="text-sm text-muted-foreground">Market not open yet</p>
             </div>
           ) : (
-            <MatchTimeline events={scoresData?.timeline ?? mockTimeline} />
+            <MatchTimeline events={mockTimeline} />
           ))}
 
         {tab === 'Statistics' && (
           <div className="space-y-4 rounded-lg border border-border bg-card p-5">
-            {scoresLoading ? (
-              <div className="flex items-center justify-center py-4">
-                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-              </div>
-            ) : match.status === 'upcoming'
-              ? (scoresData?.stats ?? mockStats).map((s) => (
+            {match.status === 'upcoming'
+              ? mockStats.map((s) => (
                   <div key={s.label}>
                     <div className="mb-1.5 flex items-center justify-between text-sm">
                       <span className="font-mono font-medium tabular-nums text-foreground">–</span>
@@ -168,51 +118,39 @@ export function MatchDetail({ match }: { match: Match }) {
                     </div>
                   </div>
                 ))
-              : (scoresData?.stats ?? mockStats).map((s) => (
-                  <StatBar key={s.label} stat={s} />
-                ))}
+              : mockStats.map((s) => <StatBar key={s.label} stat={s} />)}
           </div>
         )}
 
         {tab === 'Markets' && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {marketsLoading ? (
-              <div className="col-span-full flex items-center justify-center py-8">
-                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-              </div>
-            ) : marketsForMatch.length ? (
+            {marketsForMatch.length ? (
               marketsForMatch.map((m) => <MarketCard key={m.id} market={m} />)
             ) : (
-              <p className="text-sm text-muted-foreground">No markets open for this match.</p>
+              <p className="text-sm text-muted-foreground">No sample markets for this event.</p>
             )}
           </div>
         )}
 
         {tab === 'Verification' && (
           <div className="rounded-lg border border-border bg-card p-5">
-            {validationLoading ? (
-              <div className="flex items-center justify-center py-8">
-                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-              </div>
-            ) : validationData ? (
-              <>
-                <div className="flex items-center gap-2 text-success">
-                  <ShieldCheck className="h-5 w-5" />
-                  <span className="text-sm font-medium">TxLINE Proof Verified</span>
-                </div>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  Match outcome and settlement data are anchored on-chain.
-                </p>
-                <div className="mt-4 space-y-2 font-mono text-[12px]">
-                  <ProofRow label="Merkle Root" value={validationData.merkleRoot} />
-                  <ProofRow label="Proof Hash" value={validationData.proofHash} />
-                  <ProofRow label="Block" value={validationData.block.toLocaleString()} />
-                  <ProofRow label="Status" value={validationData.status} success={validationData.verified} />
-                </div>
-              </>
-            ) : (
-              <p className="text-sm text-muted-foreground">Unable to load verification data.</p>
-            )}
+            <div className="flex items-center gap-2 text-muted-foreground">
+              <ShieldCheck className="h-5 w-5" />
+              <span className="text-sm font-medium">Settlement proof (sample)</span>
+            </div>
+            <p className="mt-2 text-sm text-muted-foreground">
+              In production a designated resolver attests the observation window and the payout is
+              verifiable on chain. These values are demo data for this screen.
+            </p>
+            <div className="mt-4 space-y-2 font-mono text-[12px]">
+              <ProofRow label="Merkle root" value="0x8f2a…c41b" />
+              <ProofRow label="Proof hash" value="0x3d9e…77af" />
+              <ProofRow label="Network" value="Solana devnet" />
+              <ProofRow label="Status" value="Demo record" />
+            </div>
+            <p className="mt-4 text-xs text-muted-foreground">
+              Live settlement evidence for the Fed contract is on its market page.
+            </p>
           </div>
         )}
       </div>
@@ -220,12 +158,10 @@ export function MatchDetail({ match }: { match: Match }) {
   )
 }
 
-function TeamBlock({
-  name,
+function OutcomeBlock({
   team,
   align = 'left',
 }: {
-  name: string
   team: Match['home']
   align?: 'left' | 'right'
 }) {
@@ -236,7 +172,7 @@ function TeamBlock({
       }`}
     >
       <TeamCrest team={team} size="lg" />
-      <span className="truncate text-sm font-semibold text-foreground sm:text-base">{name}</span>
+      <span className="truncate text-sm font-semibold text-foreground sm:text-base">{team.name}</span>
     </div>
   )
 }
@@ -252,11 +188,11 @@ function SectionBlock({ title, children }: { title: string; children: React.Reac
   )
 }
 
-function ProofRow({ label, value, success }: { label: string; value: string; success?: boolean }) {
+function ProofRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-center justify-between rounded-md border border-border/70 bg-background/40 px-3 py-2">
       <span className="text-muted-foreground">{label}</span>
-      <span className={success ? 'text-success' : 'text-foreground'}>{value}</span>
+      <span className="text-foreground">{value}</span>
     </div>
   )
 }

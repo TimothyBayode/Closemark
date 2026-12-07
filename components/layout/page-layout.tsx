@@ -21,7 +21,7 @@ interface Crumb {
 const STATIC_CRUMBS: Record<string, Crumb[]> = {
   '/feed': [{ label: 'Discover' }, { label: 'News' }],
   '/discussions': [{ label: 'Discover' }, { label: 'Discussions' }],
-  '/matches': [{ label: 'Discover' }, { label: 'Matches' }],
+  '/matches': [{ label: 'Discover' }, { label: 'Sample markets' }],
   '/markets': [{ label: 'Markets' }],
   '/portfolio': [{ label: 'My Closemark' }, { label: 'Portfolio' }],
   '/leaderboard': [{ label: 'My Closemark' }, { label: 'Leaderboard' }],
@@ -39,7 +39,7 @@ function breadcrumbsFor(pathname: string): Crumb[] {
     return [{ label: 'Markets', href: '/markets' }, { label: listing?.label ?? 'Market' }]
   }
   if (pathname.startsWith('/matches/')) {
-    return [{ label: 'Discover' }, { label: 'Matches', href: '/matches' }, { label: 'Match' }]
+    return [{ label: 'Sample markets', href: '/matches' }, { label: 'Market' }]
   }
   return [{ label: 'Closemark' }]
 }

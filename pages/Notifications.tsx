@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Loader2, CheckCheck, ShieldCheck, Goal, TrendingUp, MessageCircle, Clock } from 'lucide-react'
+import { Loader2, CheckCheck, ShieldCheck, TrendingUp, MessageCircle, Clock } from 'lucide-react'
 import { PageLayout, PageHeader } from '@/components/layout/page-layout'
 import { fetchNotifications } from '@/services'
 import type { AppNotification, NotificationType } from '@/types'
@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 
 const iconMap: Record<NotificationType, React.ReactNode> = {
   settled: <ShieldCheck className="h-4 w-4 text-success" />,
-  goal: <Goal className="h-4 w-4 text-primary" />,
+  goal: <TrendingUp className="h-4 w-4 text-primary" />,
   odds: <TrendingUp className="h-4 w-4 text-warning" />,
   reply: <MessageCircle className="h-4 w-4 text-primary" />,
   'match-start': <Clock className="h-4 w-4 text-primary" />,

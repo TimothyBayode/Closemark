@@ -21,6 +21,19 @@ Open the URL Vite prints (normally `http://localhost:5173`). No API key or funde
 
 Connect a Solana devnet wallet from the header to view your portfolio. Reading balances does not require a signature. Spot trades require devnet SOL for fees and mUSDC to buy or outcome shares to sell.
 
+`/matches` and `/matches/:id` are demo screens labelled as sample data: they show the planned event-market experience and never quote a live price.
+
+## Deploy
+
+One Node process serves the built site and every API, so there is no CORS and one URL:
+
+```sh
+npm run build
+npm start            # PORT defaults to 8080
+```
+
+[`render.yaml`](render.yaml) and the [`Dockerfile`](Dockerfile) deploy exactly that on Render with a persistent disk for quotes and chart history. Environment variables, the funded-maker checklist and the known limitations are in [docs/deployment.md](docs/deployment.md).
+
 ## Checks
 
 ```sh

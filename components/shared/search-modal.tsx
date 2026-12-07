@@ -2,10 +2,10 @@
 
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search, X, Goal, TrendingUp, type LucideIcon } from 'lucide-react'
-import { matches, markets, getCompetition } from '@/mock'
+import { Search, X, TrendingUp, type LucideIcon } from 'lucide-react'
+import { matches, markets } from '@/mock'
 import { cn } from '@/lib/utils'
-import type { Match, Market } from '@/types'
+import type { Match } from '@/types'
 
 interface SuggestionGroup {
   label: string
@@ -35,43 +35,37 @@ export function SearchModal({ onClose, initialQuery = '' }: { onClose: () => voi
   const groups: SuggestionGroup[] = []
 
   if (q) {
-    const liveMatches = matches.filter(
-      (m) =>
-        m.status === 'live' &&
-        (m.home.name.toLowerCase().includes(q) ||
-          m.away.name.toLowerCase().includes(q) ||
-          m.home.shortName.toLowerCase().includes(q) ||
-          m.away.shortName.toLowerCase().includes(q)),
+    const matching = (status: Match['status']) => matches.filter(
+      (m) => m.status === status
+        && ((m.title ?? '').toLowerCase().includes(q)
+          || m.home.name.toLowerCase().includes(q)
+          || m.away.name.toLowerCase().includes(q)),
     )
+
+    const liveMatches = matching('live')
     if (liveMatches.length) {
       groups.push({
-        label: 'Live Matches',
-        icon: Goal,
+        label: 'Trading sample markets',
+        icon: TrendingUp,
         items: liveMatches.map((m) => ({
-          label: `${m.home.shortName} vs ${m.away.shortName} (${m.homeScore}-${m.awayScore})`,
+          label: m.title ?? `${m.home.name} / ${m.away.name}`,
           href: `/matches/${m.id}`,
-          detail: `${m.minute}'`,
+          detail: `YES ${m.homeScore}¢ · NO ${m.awayScore}¢`,
         })),
       })
     }
 
-    const upcomingMatches = matches.filter(
-      (m) =>
-        m.status === 'upcoming' &&
-        (m.home.name.toLowerCase().includes(q) ||
-          m.away.name.toLowerCase().includes(q) ||
-          m.home.shortName.toLowerCase().includes(q) ||
-          m.away.shortName.toLowerCase().includes(q)),
-    )
+    const upcomingMatches = matching('upcoming')
     if (upcomingMatches.length) {
       groups.push({
-        label: 'Upcoming Matches',
-        icon: Goal,
+        label: 'Upcoming sample markets',
+        icon: TrendingUp,
         items: upcomingMatches.map((m) => ({
-          label: `${m.home.shortName} vs ${m.away.shortName}`,
+          label: m.title ?? `${m.home.name} / ${m.away.name}`,
           href: `/matches/${m.id}`,
           detail: new Date(m.kickoff).toLocaleDateString('en-US', {
-            weekday: 'short',
+            month: 'short',
+            day: 'numeric',
             hour: '2-digit',
             minute: '2-digit',
           }),
@@ -79,21 +73,15 @@ export function SearchModal({ onClose, initialQuery = '' }: { onClose: () => voi
       })
     }
 
-    const finishedMatches = matches.filter(
-      (m) =>
-        m.status === 'finished' &&
-        (m.home.name.toLowerCase().includes(q) ||
-          m.away.name.toLowerCase().includes(q) ||
-          m.home.shortName.toLowerCase().includes(q) ||
-          m.away.shortName.toLowerCase().includes(q)),
-    )
+    const finishedMatches = matching('finished')
     if (finishedMatches.length) {
       groups.push({
-        label: 'Finished Matches',
-        icon: Goal,
+        label: 'Settled sample markets',
+        icon: TrendingUp,
         items: finishedMatches.map((m) => ({
-          label: `${m.home.shortName} ${m.homeScore}-${m.awayScore} ${m.away.shortName}`,
+          label: m.title ?? `${m.home.name} / ${m.away.name}`,
           href: `/matches/${m.id}`,
+          detail: m.venue,
         })),
       })
     }
@@ -109,7 +97,7 @@ export function SearchModal({ onClose, initialQuery = '' }: { onClose: () => voi
         icon: TrendingUp,
         items: matchedMarkets.map((m) => ({
           label: `${m.type} — ${m.outcomes.map((o) => o.label).join(', ')}`,
-          href: `/markets`,
+          href: `/matches/${m.matchId}`,
         })),
       })
     }
@@ -129,7 +117,7 @@ export function SearchModal({ onClose, initialQuery = '' }: { onClose: () => voi
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search matches, markets, teams..."
+            placeholder="Search markets and events..."
             className="flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
           <button

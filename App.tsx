@@ -47,7 +47,7 @@ export default function App() {
           </AppShell>
         </WalletProvider>
       </AuthProvider>
-      {import.meta.env.PROD && <Analytics />}
+      {import.meta.env.VITE_VERCEL_ANALYTICS === '1' && <Analytics />}
     </BrowserRouter>
   )
 }

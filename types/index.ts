@@ -22,6 +22,8 @@ export interface Team {
 export interface Match {
   id: string
   competitionId: string
+  /** The event question this market resolves. */
+  title?: string
   home: Team
   away: Team
   homeScore: number
@@ -64,6 +66,8 @@ export type MarketType =
   | 'Over/Under'
   | 'First Scorer'
   | 'Double Chance'
+  | 'Binary'
+  | 'Threshold'
 
 export interface Market {
   id: string

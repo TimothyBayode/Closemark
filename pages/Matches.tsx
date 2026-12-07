@@ -1,37 +1,25 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { Loader2 } from 'lucide-react'
+import { useState } from 'react'
 import { PageLayout, PageHeader, TabBar } from '@/components/layout/page-layout'
 import { MatchCard } from '@/components/shared/match-card'
-import { competitions } from '@/mock'
-import { fetchFixtures } from '@/services'
-import type { Match, MatchStatus } from '@/types'
+import { competitions, matches } from '@/mock'
+import type { MatchStatus } from '@/types'
 import { cn } from '@/lib/utils'
 
 const statusTabs: { label: string; value: MatchStatus }[] = [
   { label: 'Live', value: 'live' },
   { label: 'Upcoming', value: 'upcoming' },
-  { label: 'Finished', value: 'finished' },
+  { label: 'Settled', value: 'finished' },
 ]
 
 export default function MatchesPage() {
   const [status, setStatus] = useState('Live')
   const [competition, setCompetition] = useState<string | null>(null)
-  const [fixtures, setFixtures] = useState<Match[]>([])
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    setLoading(true)
-    fetchFixtures()
-      .then(setFixtures)
-      .catch(() => setFixtures([]))
-      .finally(() => setLoading(false))
-  }, [])
 
   const activeStatus = statusTabs.find((t) => t.label === status)!.value
 
-  const filtered = fixtures.filter(
+  const filtered = matches.filter(
     (m) =>
       m.status === activeStatus &&
       (competition === null || m.competitionId === competition),
@@ -45,6 +33,10 @@ export default function MatchesPage() {
         active={status}
         onSelect={setStatus}
       />
+
+      <div className="border-b border-warning/30 bg-warning/10 px-6 py-2 text-center text-[11px] text-warning sm:text-xs">
+        Sample markets · demo data for the planned event-market screens, not live quotes
+      </div>
 
       <div className="mx-auto max-w-4xl px-6 py-6">
         <div className="mb-6 flex flex-wrap gap-2">
@@ -64,13 +56,9 @@ export default function MatchesPage() {
           ))}
         </div>
 
-        {loading ? (
-          <div className="flex items-center justify-center py-16">
-            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-          </div>
-        ) : filtered.length === 0 ? (
+        {filtered.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border py-16 text-center text-sm text-muted-foreground">
-            No {status.toLowerCase()} matches for this competition.
+            No {status.toLowerCase()} sample markets for this category.
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

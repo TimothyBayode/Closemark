@@ -51,6 +51,16 @@ Once the shared series terms are agreed, this can be built in parallel with quot
 - Start with the [Dec. 4 U.S. jobs report](https://www.bls.gov/schedule/news_release/empsit.htm) ahead of the [Dec. 9 Fed decision](https://www.federalreserve.gov/newsevents/2026-december.htm). Give the UI a source URL, scheduled or actual publication time, and observed price moves with timestamps. Treat timing as context; don't attribute a trade to a headline without evidence. Broader alerting and cross-venue comparison can follow the end-to-end demo.
 - Verify who controls market resolution and use agreed event rules when selecting a public demo pool. Report distinct trading wallets, confirmed PREDICT swaps, collateral volume and fees attributable to Closemark. Label the cluster and mUSDC, and confirm whether Spark counts devnet activity. Keep demo transactions and futures fills separate from user activity on the pm-AMM.
 
+## Deployment
+
+`npm start` runs [`server/production.mjs`](server/production.mjs): one Node 24 process serving `dist/` plus `/api/health`, `/api/news`, `/api/v1/deadline` and `/api/v1/markets/history` on one origin. [`Dockerfile`](Dockerfile) and [`render.yaml`](render.yaml) deploy it on Render (Starter plan, 1 GB disk at `/var/data`). Full setup, env vars and limitations: [docs/deployment.md](docs/deployment.md).
+
+- The maker key comes from `CLOSEMARK_MAKER_KEYPAIR_JSON` (a one-line 64-byte array) in the host's secret store, or from `CLOSEMARK_MAKER_KEYPAIR` locally. With no key the API serves real draft terms, `409 SERIES_NOT_OPEN` for quotes and `501` for positions; production never simulates a fill.
+- The disk holds `CLOSEMARK_QUOTE_STORE` and `CLOSEMARK_MARKET_DB`. Without them a restart forgets reservations and chart samples.
+- `/api/health` is liveness only (always `200` while the process runs) and reports `ok` plus `deadline.state` in the body, so an RPC outage cannot restart-loop the host.
+- Render does not pass service env vars into the Docker build, so the `VITE_*` build args stay empty there. Defaults use the public devnet RPC and relative API paths; bake anything else with `.env.production`. `@vercel/analytics` renders only when `VITE_VERCEL_ANALYTICS=1`.
+- Not deployed yet: early close (the deployed escrow needs the upgrade), chain-wide position discovery, and wallet-signed claims. See the limitation list in the deployment doc.
+
 ## Contract and repo conventions
 
 - For `N` contracts entered at YES price `p`, the long escrows `N × p` and the short `N × (1 − p)`. At settlement mark `m`, they claim `N × m` and `N × (1 − m)` respectively. At 100 contracts, 60¢ entry and 52¢ settlement, their deposits are 60/40 mUSDC and payouts are 52/48. Use integer base units (six decimals) and complementary amounts so amounts always sum to the escrow. A refund returns the original deposits.

@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom'
 import {
   Bell,
   Briefcase,
-  Goal,
   Home,
   MessagesSquare,
   Search,
@@ -27,7 +26,7 @@ const PAGES: Result[] = [
   { label: 'News', detail: 'Discover', href: '/feed', icon: Home },
   { label: 'Discussions', detail: 'Discover', href: '/discussions', icon: MessagesSquare },
   { label: 'Markets', detail: 'Exchange', href: '/markets', icon: TrendingUp },
-  { label: 'Matches', detail: 'Discover', href: '/matches', icon: Goal },
+  { label: 'Sample markets', detail: 'Demo', href: '/matches', icon: TrendingUp },
   { label: 'Portfolio', detail: 'My Closemark', href: '/portfolio', icon: Briefcase },
   { label: 'Leaderboard', detail: 'My Closemark', href: '/leaderboard', icon: Trophy },
   { label: 'Notifications', detail: 'My Closemark', href: '/notifications', icon: Bell },

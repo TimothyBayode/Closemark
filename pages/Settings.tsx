@@ -84,7 +84,7 @@ export default function SettingsPage() {
 
         <Section title="Notifications">
           <div className="divide-y divide-border rounded-lg border border-border bg-card">
-            <Row label="Goal alerts" description="Notify me when a goal is scored in a match I follow">
+            <Row label="Price alerts" description="Notify me when a market I follow moves sharply">
               <Toggle enabled={prefs.goals} onChange={() => toggle('goals')} />
             </Row>
             <Row label="Settlement alerts" description="Notify me when my prediction is settled on-chain">
@@ -103,7 +103,7 @@ export default function SettingsPage() {
           <div className="divide-y divide-border rounded-lg border border-border bg-card">
             <Row label="Default stake currency" description="Currency used when placing predictions">
               <span className="rounded-md border border-border px-2.5 py-1.5 text-xs text-foreground">
-                USDC
+                mUSDC (devnet)
               </span>
             </Row>
           </div>

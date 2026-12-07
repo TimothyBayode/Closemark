@@ -23,16 +23,16 @@ export function MarketCard({ market }: { market: Market }) {
         className="rounded-lg border border-border bg-card p-4"
       >
         <div className="mb-3 flex items-start justify-between">
-          <div>
-            <p className="text-sm font-medium text-foreground">
-              {match ? `${match.home.shortName} vs ${match.away.shortName}` : 'Match'}
+          <div className="min-w-0">
+            <p className="line-clamp-2 text-sm font-medium leading-snug text-foreground">
+              {match?.title ?? (match ? `${match.home.name} vs ${match.away.name}` : 'Sample market')}
             </p>
-            <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            <p className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
               <span
                 className="h-1.5 w-1.5 rounded-full"
                 style={{ backgroundColor: comp?.color }}
               />
-              {comp?.shortName} · 1×2
+              {comp?.shortName} · {market.type}
             </p>
           </div>
         </div>
@@ -61,14 +61,14 @@ export function MarketCard({ market }: { market: Market }) {
         </div>
 
         <div className="mt-3 flex items-center justify-between border-t border-border/70 pt-3 text-[11px] text-muted-foreground">
+          <span>Sample market · demo data</span>
           <span>Liquidity {formatCompact(market.liquidity)}</span>
-          <span>Vol {formatCompact(market.volume)}</span>
         </div>
       </motion.div>
 
       {picking && (
         <PredictModal
-          matchLabel={match ? `${match.home.shortName} vs ${match.away.shortName}` : 'Unknown'}
+          matchLabel={match?.title ?? 'Sample market'}
           compColor={comp?.color}
           outcome={picking}
           onClose={() => setPicking(null)}
@@ -106,7 +106,10 @@ function PredictModal({
           <X className="h-4 w-4" />
         </button>
 
-        <h2 className="text-lg font-semibold text-foreground">Place Prediction</h2>
+        <h2 className="text-lg font-semibold text-foreground">Place prediction (demo)</h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Sample ticket. Nothing is submitted and no funds move.
+        </p>
 
         {/* Match + outcome summary */}
         <div className="mt-4 rounded-md border border-border bg-card p-3">
@@ -188,7 +191,7 @@ function PredictModal({
           }}
           className="mt-5 w-full rounded-md bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          Place Prediction
+          Close demo ticket
         </button>
       </div>
     </div>

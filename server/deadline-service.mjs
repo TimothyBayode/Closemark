@@ -23,7 +23,28 @@ function loadJson(path, label) {
 }
 
 export function deadlineConfigured() {
-  return Boolean(process.env.CLOSEMARK_DEADLINE_CONFIG && process.env.CLOSEMARK_MAKER_KEYPAIR)
+  return Boolean(process.env.CLOSEMARK_DEADLINE_CONFIG && makerSecretConfigured())
+}
+
+function makerSecretConfigured() {
+  return Boolean(process.env.CLOSEMARK_MAKER_KEYPAIR_JSON || process.env.CLOSEMARK_MAKER_KEYPAIR)
+}
+
+/**
+ * The maker key comes from a file locally, or from a single-line secret on a
+ * host where uploading the keypair file is awkward. The JSON is the same byte
+ * array `solana-keygen` writes: [12, 34, ...].
+ */
+function loadMakerSecret() {
+  const inline = process.env.CLOSEMARK_MAKER_KEYPAIR_JSON
+  if (!inline) return loadJson(process.env.CLOSEMARK_MAKER_KEYPAIR, 'maker keypair')
+  try {
+    const parsed = JSON.parse(inline)
+    if (!Array.isArray(parsed)) throw new Error()
+    return parsed
+  } catch {
+    throw new Error('CLOSEMARK_MAKER_KEYPAIR_JSON must be a JSON array of 64 secret-key bytes')
+  }
 }
 
 /** Builds the handler once; later requests reuse the same store and connection. */
@@ -43,7 +64,7 @@ async function connect() {
   if (config?.status !== 'live') {
     throw new Error('This mount requires live terms; approved pilot terms require the separate pilot listener')
   }
-  const secret = loadJson(process.env.CLOSEMARK_MAKER_KEYPAIR, 'maker keypair')
+  const secret = loadMakerSecret()
   const { Keypair } = require('@solana/web3.js')
   let maker
   try {

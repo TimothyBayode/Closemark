@@ -7,7 +7,6 @@ import type { Match } from '@/types'
 import { getCompetition } from '@/mock'
 import { TeamCrest } from './team-crest'
 import { StatusBadge } from './status-badge'
-import { formatKickoff } from '@/utils/format'
 
 export function MatchCard({ match }: { match: Match }) {
   const comp = getCompetition(match.competitionId)
@@ -22,28 +21,31 @@ export function MatchCard({ match }: { match: Match }) {
         to={`/matches/${match.id}`}
         className="group block rounded-lg border border-border bg-card p-4 transition-colors hover:border-primary/40"
       >
-        <div className="mb-3 flex items-center justify-between">
-          <span className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-            <span
-              className="h-1.5 w-1.5 rounded-full"
-              style={{ backgroundColor: comp?.color }}
-            />
-            {comp?.shortName}
-          </span>
+        <div className="mb-3 flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="line-clamp-2 text-sm font-medium leading-snug text-foreground">
+              {match.title ?? `${match.home.name} vs ${match.away.name}`}
+            </p>
+            <span className="mt-1 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+              <span
+                className="h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: comp?.color }}
+              />
+              {comp?.shortName}
+            </span>
+          </div>
           <StatusBadge status={match.status} minute={match.minute} kickoff={match.kickoff} />
         </div>
 
         <div className="space-y-2.5">
-          <TeamRow team={match.home} score={match.homeScore} show={showScore} />
-          <TeamRow team={match.away} score={match.awayScore} show={showScore} />
+          <OutcomeRow team={match.home} mark={match.homeScore} show={showScore} />
+          <OutcomeRow team={match.away} mark={match.awayScore} show={showScore} />
         </div>
 
-        <div className="mt-3 flex items-center justify-between border-t border-border/70 pt-3">
-          <span className="text-[11px] text-muted-foreground">
-            {match.status === 'upcoming' ? formatKickoff(match.kickoff) : match.venue}
-          </span>
-          <span className="flex items-center gap-1 text-[11px] font-medium text-primary opacity-0 transition-opacity group-hover:opacity-100">
-            Open Match <ArrowUpRight className="h-3 w-3" />
+        <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/70 pt-3">
+          <span className="truncate text-[11px] text-muted-foreground">{match.venue}</span>
+          <span className="flex shrink-0 items-center gap-1 text-[11px] font-medium text-primary opacity-0 transition-opacity group-hover:opacity-100">
+            Open market <ArrowUpRight className="h-3 w-3" />
           </span>
         </div>
       </Link>
@@ -51,13 +53,13 @@ export function MatchCard({ match }: { match: Match }) {
   )
 }
 
-function TeamRow({
+function OutcomeRow({
   team,
-  score,
+  mark,
   show,
 }: {
   team: Match['home']
-  score: number
+  mark: number
   show: boolean
 }) {
   return (
@@ -66,8 +68,16 @@ function TeamRow({
         <TeamCrest team={team} size="sm" />
         <span className="text-sm font-medium text-foreground">{team.name}</span>
       </div>
-      <span className="font-mono text-sm font-semibold tabular-nums text-foreground">
-        {show ? score : '–'}
+      <span
+        className={
+          show
+            ? team.id === 'yes'
+              ? 'font-mono text-sm font-semibold tabular-nums text-success'
+              : 'font-mono text-sm font-semibold tabular-nums text-danger'
+            : 'font-mono text-sm font-semibold tabular-nums text-muted-foreground'
+        }
+      >
+        {show ? `${mark}¢` : '–'}
       </span>
     </div>
   )

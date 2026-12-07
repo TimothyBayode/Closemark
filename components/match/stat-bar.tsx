@@ -9,7 +9,11 @@ export function StatBar({ stat }: { stat: MatchStat }) {
   const homePct = (stat.home / total) * 100
 
   const fmt = (v: number) =>
-    stat.unit === '%' ? `${v}%` : stat.unit === 'xg' ? v.toFixed(1) : String(v)
+    stat.unit === '%'
+      ? `${v}%`
+      : stat.unit === 'xg'
+        ? v.toFixed(1)
+        : v.toLocaleString('en-US')
 
   return (
     <div>

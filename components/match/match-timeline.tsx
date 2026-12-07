@@ -1,22 +1,27 @@
-import { Goal, Square, ArrowLeftRight, Video, Play, Flag } from 'lucide-react'
+import { TrendingUp, TrendingDown, Minus, ArrowLeftRight, Newspaper, Play, Flag } from 'lucide-react'
 import type { TimelineEvent } from '@/types'
 import { cn } from '@/lib/utils'
 
+/**
+ * The stored event types are the legacy football ones; here they describe
+ * market activity: large and small marks, positions, source updates and the
+ * open/settle bookends.
+ */
 const config: Record<
   TimelineEvent['type'],
-  { icon: typeof Goal; color: string; label: string }
+  { icon: typeof TrendingUp; color: string; label: string }
 > = {
-  goal: { icon: Goal, color: 'text-success', label: 'Goal' },
-  yellow: { icon: Square, color: 'text-warning', label: 'Yellow Card' },
-  red: { icon: Square, color: 'text-danger', label: 'Red Card' },
-  sub: { icon: ArrowLeftRight, color: 'text-primary', label: 'Substitution' },
-  var: { icon: Video, color: 'text-muted-foreground', label: 'VAR' },
-  'match-start': { icon: Play, color: 'text-primary', label: 'Kick-off' },
-  'match-end': { icon: Flag, color: 'text-muted-foreground', label: 'Full Time' },
+  goal: { icon: TrendingUp, color: 'text-success', label: 'Big move' },
+  yellow: { icon: Minus, color: 'text-warning', label: 'Small move' },
+  red: { icon: TrendingDown, color: 'text-danger', label: 'Move down' },
+  sub: { icon: ArrowLeftRight, color: 'text-primary', label: 'Position' },
+  var: { icon: Newspaper, color: 'text-muted-foreground', label: 'Source' },
+  'match-start': { icon: Play, color: 'text-primary', label: 'Market opened' },
+  'match-end': { icon: Flag, color: 'text-muted-foreground', label: 'Market settled' },
 }
 
 export function MatchTimeline({ events }: { events: TimelineEvent[] }) {
-  const ordered = [...events].sort((a, b) => b.minute - a.minute)
+  const ordered = [...events].sort((a, b) => a.minute - b.minute)
 
   return (
     <ol className="relative space-y-4 border-l border-border pl-6">
@@ -35,8 +40,8 @@ export function MatchTimeline({ events }: { events: TimelineEvent[] }) {
             >
               <Icon className="h-3 w-3" />
             </span>
-            <div className="flex items-center justify-between">
-              <div>
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
                 {isBookend ? (
                   <p className="text-sm font-medium text-foreground">{c.label}</p>
                 ) : (
@@ -53,8 +58,8 @@ export function MatchTimeline({ events }: { events: TimelineEvent[] }) {
                   </>
                 )}
               </div>
-              <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                {e.minute}&apos;
+              <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+                {ago(e.minute)}
               </span>
             </div>
           </li>
@@ -62,4 +67,12 @@ export function MatchTimeline({ events }: { events: TimelineEvent[] }) {
       })}
     </ol>
   )
+}
+
+/** `minute` is minutes before now, so it reads as an age rather than a clock. */
+function ago(minute: number): string {
+  if (minute < 60) return `${minute}m ago`
+  const hours = Math.floor(minute / 60)
+  const rest = minute % 60
+  return rest ? `${hours}h ${rest}m ago` : `${hours}h ago`
 }

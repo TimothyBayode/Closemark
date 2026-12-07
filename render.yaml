@@ -1,0 +1,37 @@
+# Render blueprint for Closemark.
+#
+# One web service serves the built site and every API from the same origin, so
+# there is no CORS setup and no second deploy to keep in sync. A persistent disk
+# keeps the quote store and the market chart samples.
+#
+# Deploy: Render Dashboard → New → Blueprint → pick this repo. Render prompts
+# for the two secrets below. The maker keypair must belong to
+# execution.maker in backend/deadline/fed-series.devnet.live.json.
+services:
+  - type: web
+    name: closemark
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    autoDeploy: true
+    disk:
+      name: closemark-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: CLOSEMARK_DEADLINE_CONFIG
+        value: backend/deadline/fed-series.devnet.live.json
+      - key: CLOSEMARK_QUOTE_STORE
+        value: /var/data/deadline-quotes.sqlite
+      - key: CLOSEMARK_MARKET_DB
+        value: /var/data/market-history.sqlite
+      # Secret values: paste in the Render dashboard when prompted.
+      - key: CLOSEMARK_MAKER_KEYPAIR_JSON
+        sync: false
+      - key: CLOSEMARK_DEVNET_RPC_URL
+        sync: false
+      # Set only if the site is hosted somewhere else than this service.
+      - key: CLOSEMARK_ALLOWED_ORIGIN
+        sync: false
