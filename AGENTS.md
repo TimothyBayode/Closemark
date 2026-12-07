@@ -86,6 +86,15 @@ One wallet connection is owned by `WalletProvider` in [`contexts/wallet-context.
 - The connected wallet's name is remembered in `closemark.wallet` and silently reconnected on reload; **Disconnect wallet** in the account menu clears it and returns the header to the connect button.
 - Any wallet logic shared with a new page should read `useWallet()`/`useDevnetWallet()` rather than creating another connection.
 
+## Pending frontend handoff: spot portfolio
+
+Rewire [`pages/Portfolio.tsx`](pages/Portfolio.tsx) to show the connected wallet's **PREDICT spot holdings on Solana devnet**. Replace the mock `fetchPortfolio()` results, prediction tabs and mock stats with one row per market in [`MARKET_CATALOG`](lib/market-catalog.ts): market title linked to `/markets/:slug`, **YES shares**, and **NO shares**. Include markets with zero shares and keep balances visible after a market closes or resolves.
+
+- Read the account from [`useDevnetWallet()`](hooks/use-devnet-wallet.ts). The page is read-only and uses the existing header connection. Refresh on page entry and wallet changes, clear the previous wallet's holdings immediately on switch or disconnect, and ignore any old wallet's response that arrives later. Show a connect prompt when disconnected.
+- Reuse `readPredictMarkets()` in [`lib/predict-market.ts`](lib/predict-market.ts) to get each pool's `mints.yes` and `mints.no`. Follow `readSpotBalances()` for the wallet's associated token accounts; batch the catalog's outcome-account reads with `getMultipleAccountsInfo` on the same confirmed devnet connection. Keep amounts as bigint base units and display with `formatTokenAmount()`.
+- A confirmed missing token account means **0 shares**. A missing market read or RPC failure means **unavailable**, with a way to refresh. Holdings are token quantities. Deadline futures positions and the legacy `/matches` screens stay separate.
+- Acceptance: after confirmed YES/NO buys and sells on the Fed market, Portfolio matches the spot ticket's wallet balances. Check an empty wallet, a wallet switch/disconnect during a fetch, and an RPC failure.
+
 ## Deadline future frontend wiring
 
 The long/short ticket is built against the contract in [`backend/deadline/quote-fill-api.md`](backend/deadline/quote-fill-api.md) and reads `VITE_DEADLINE_API_URL` (default `/api/v1/deadline`).
