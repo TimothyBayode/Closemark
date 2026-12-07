@@ -1,4 +1,6 @@
-# syntax=docker/dockerfile:1
+# No `# syntax=` front-matter and no `VOLUME` instruction: Railway's builder
+# validates the file before the first step and rejects both, and it mounts a
+# volume at the chosen path itself. Plain BuildKit instructions only.
 
 # ---- build the Vite site -----------------------------------------------------
 FROM node:24-bookworm-slim AS build
@@ -33,9 +35,8 @@ COPY backend ./backend
 COPY scripts ./scripts
 COPY lib/market-catalog.ts ./lib/market-catalog.ts
 
-# Writable stores mount here on a host with a persistent disk.
+# Writable stores live here; the host's volume mounts over it.
 RUN mkdir -p /var/data
-VOLUME ["/var/data"]
 
 EXPOSE 8080
 CMD ["node", "server/production.mjs"]
