@@ -9,7 +9,6 @@ dist
 .data
 .env
 .env.*.local
-programs
 docs
 *.md
 !README.md
@@ -17,3 +16,9 @@ docs
 *.sqlite-*
 *.log
 .DS_Store
+
+# Rust sources stay out of the image, but the frontend imports the verified
+# Fed observations JSON, so the program folder itself must be copied.
+programs/deadline-escrow/target
+programs/**/target
+*.so
