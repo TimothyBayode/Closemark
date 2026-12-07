@@ -128,6 +128,12 @@ function ensureParent(path) {
 ensureParent(process.env.CLOSEMARK_QUOTE_STORE ?? join(ROOT, '.keys', 'deadline-quotes.sqlite'))
 ensureParent(process.env.CLOSEMARK_MARKET_DB ?? join(ROOT, '.data', 'market-history.sqlite'))
 
+// A provider endpoint that cannot be reached must not take prices down with
+// it, so the proxy retries once against the public devnet RPC unless disabled.
+const PUBLIC_DEVNET_RPC = 'https://api.devnet.solana.com'
+const rpcHealth = { lastError: null, lastErrorAt: null, lastOkAt: null, fallback: false }
+let lastRpcLog = 0
+
 let rpcProxy = null       // created on first /api/rpc request
 let deadline = null      // { handler } once configured
 let deadlineState = 'draft'
@@ -225,6 +231,14 @@ function healthRoute() {
       error: deadlineState === 'unavailable' ? deadlineError : null,
     },
     history: { samplingPools: samplingPools.length, store: Boolean(historyStore) },
+    rpc: {
+      configured: Boolean(process.env.CLOSEMARK_DEVNET_RPC_URL?.trim()),
+      browser: process.env.CLOSEMARK_DEVNET_RPC_URL?.trim() ? 'proxy' : 'public',
+      lastError: rpcHealth.lastError,
+      lastErrorAt: rpcHealth.lastErrorAt ? new Date(rpcHealth.lastErrorAt).toISOString() : null,
+      lastOkAt: rpcHealth.lastOkAt ? new Date(rpcHealth.lastOkAt).toISOString() : null,
+      fallback: rpcHealth.fallback,
+    },
     uptimeSeconds: Math.floor((Date.now() - STARTED_AT) / 1000),
   }, 200, { 'cache-control': 'no-store' })
 }
@@ -271,7 +285,27 @@ async function route(request) {
         error: { code: 'RPC_UNAVAILABLE', message: 'This deployment has no server RPC configured' },
       }, 503)
     }
-    rpcProxy ??= (await import('./rpc-proxy.mjs')).createRpcProxy({ upstream })
+    rpcProxy ??= (await import('./rpc-proxy.mjs')).createRpcProxy({
+      upstream,
+      fallback: process.env.CLOSEMARK_RPC_FALLBACK === '0' ? null : PUBLIC_DEVNET_RPC,
+      onFailure(event) {
+        if (!event) {
+          rpcHealth.lastOkAt = Date.now()
+          rpcHealth.fallback = false
+          return
+        }
+        rpcHealth.lastError = event.code
+        rpcHealth.lastErrorAt = Date.now()
+        rpcHealth.fallback = event.usingFallback
+        const now = Date.now()
+        if (now - lastRpcLog < 60_000) return
+        lastRpcLog = now
+        // The code is the useful part: ENOTFOUND, CERT_HAS_EXPIRED,
+        // UND_ERR_CONNECT_TIMEOUT. The URL is never printed.
+        console.warn(`[rpc] upstream failed (${event.code})`
+          + (event.usingFallback ? '; serving from the public devnet RPC' : ''))
+      },
+    })
     return rpcProxy(apiRequest())
   }
 
@@ -442,6 +476,20 @@ async function main() {
     } catch (error) {
       deadlineState = 'unavailable'
       deadlineError = error instanceof Error ? error.message : String(error)
+    }
+    const providerRpc = process.env.CLOSEMARK_DEVNET_RPC_URL?.trim()
+    if (providerRpc) {
+      const { probeRpc } = await import('./rpc-proxy.mjs')
+      const probe = await probeRpc({ url: providerRpc })
+      if (probe.ok) {
+        rpcHealth.lastOkAt = Date.now()
+        console.log(`  rpc       ${probe.slot} (getSlot in ${probe.ms} ms)`)
+      } else {
+        rpcHealth.lastError = probe.code
+        rpcHealth.lastErrorAt = Date.now()
+        console.error(`  rpc       unreachable: ${probe.code}. Check CLOSEMARK_DEVNET_RPC_URL;`
+          + ' browsers fall back to the public devnet RPC until it works.')
+      }
     }
     try {
       await startSampler()

@@ -176,6 +176,27 @@ Set `CLOSEMARK_SOLANA_RPC_URL` instead only if the endpoint is genuinely safe to
 publish (no key, or a domain-restricted key). It is emitted verbatim in
 `/runtime-config.js` and takes precedence over the proxy.
 
+**Diagnosing a failing provider.** A `502 {"code":"RPC_UNAVAILABLE"}` comes from
+the proxy itself: the outbound request never completed, so the host is wrong,
+unresolvable, or unreachable — an authentication problem looks different (an
+HTTP `403` with `-32404`, passed through unchanged). At boot the server probes
+the endpoint once and logs the reason, and `/api/health` reports it:
+
+```json
+"rpc": { "configured": true, "browser": "proxy",
+         "lastError": "ENOTFOUND", "lastOkAt": null, "fallback": false }
+```
+
+`ENOTFOUND` is a bad hostname (the dashboard URL pasted instead of the RPC URL,
+or a missing `https://`); `ECONNREFUSED`/`UND_ERR_CONNECT_TIMEOUT` is a blocked
+or filtered connection; `HTTP_403` is the license's auth mode or region list.
+The value is never printed, because the URL carries the key.
+
+While the provider is unreachable the proxy retries once against the public
+devnet RPC so pages still refresh, and `rpc.fallback` reads `true`. That is the
+same chain and the same data, only slower and rate-limited; it is a safety net,
+not a substitute. Set `CLOSEMARK_RPC_FALLBACK=0` to fail hard instead.
+
 `VITE_SOLANA_RPC_URL` remains a build-time fallback; a runtime variable needs no
 rebuild, which matters when the public endpoint rate-limits your visitors.
 
