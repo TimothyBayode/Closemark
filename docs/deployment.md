@@ -129,8 +129,8 @@ Notes that matter:
 | `CLOSEMARK_MAKER_KEYPAIR_JSON` | for futures | 64-byte secret-key array on one line. Preferred on a host. |
 | `CLOSEMARK_MAKER_KEYPAIR` | local | Path to that array, e.g. `.keys/maker.json`. |
 | `CLOSEMARK_QUOTE_STORE` | yes in production | SQLite file. Blueprint: `/var/data/deadline-quotes.sqlite`. |
-| `CLOSEMARK_DEVNET_RPC_URL` | recommended | RPC for the service and the sampler. |
-| `CLOSEMARK_SOLANA_RPC_URL` | recommended | RPC the **browser** uses, served at `/runtime-config.js` so it needs no rebuild. Treat it as public and restrict the key by domain if the provider allows it. |
+| `CLOSEMARK_DEVNET_RPC_URL` | recommended | RPC for the service, the sampler and the browser (proxied at `/api/rpc`, so the key stays server-side). |
+| `CLOSEMARK_SOLANA_RPC_URL` | optional | A **public** RPC the browser may call directly, served at `/runtime-config.js`. Only for endpoints without a secret. Overrides the proxy. |
 | `CLOSEMARK_MARKET_DB` | yes in production | Chart sample SQLite file. Blueprint: `/var/data/market-history.sqlite`. |
 | `CLOSEMARK_MARKET_SAMPLER` | no | `0` disables background sampling. |
 | `CLOSEMARK_SAMPLE_POOLS` | no | Comma-separated pools; defaults to `MARKET_CATALOG`. |
@@ -147,20 +147,37 @@ matters when the public endpoint rate-limits your visitors.
 
 The public `api.devnet.solana.com` endpoint throttles by IP and is shared with
 everyone else on the internet, so a busy page or a background sampler will hit
-`429`s. A provider key fixes both sides, but they are configured separately:
+`429`s. One variable fixes both sides:
 
-| Side | Variable | Used by |
-| --- | --- | --- |
-| Browser | `CLOSEMARK_SOLANA_RPC_URL` | Market reads, balances, spot transactions. Served in `/runtime-config.js`. |
-| Server | `CLOSEMARK_DEVNET_RPC_URL` | Quote pricing, position reads, the chart sampler. |
+| Variable | Used by |
+| --- | --- |
+| `CLOSEMARK_DEVNET_RPC_URL` | Quote pricing, position reads, the chart sampler **and** the browser, via the `/api/rpc` proxy. |
 
-Set both to the same endpoint and redeploy. Two constraints:
+OrbitFlare's devnet endpoint is `https://devnet.rpc.orbitflare.com?api_key=ORBIT-…`
+(their license keys look like `ORBIT-XXXXXX-NNNNNN-NNNNNN`). Two things to set up
+on their side:
 
-- The browser value is **public** — it ships to every visitor and is visible in
-  the network tab. Use a key that can be restricted by domain/referrer if the
-  provider supports it, and rotate it if it is abused.
-- Never put a key in a committed file. Set it in the host's dashboard (Railway →
-  Variables) so it stays out of git and out of the image.
+- **Authentication mode → API Key Only.** The default is an IP whitelist, and
+  Railway's egress IP is not stable, so whitelisted mode fails with
+  `-32404 IP not whitelisted`. API-key mode is what a hosted service needs —
+  which makes the key a secret, not a public value.
+- **Free plan is 10 RPS / 1 TPS.** The sampler uses about 0.4 RPS; a page load is
+  a handful of reads. Fine for a demo, tight beyond it.
+
+Because the credential sits in the URL, it must never reach the browser. When
+`CLOSEMARK_DEVNET_RPC_URL` is set, `/runtime-config.js` advertises
+`{"solanaRpcProxy":"/api/rpc"}` instead of an endpoint, and the page calls
+`POST /api/rpc` on its own origin. The server attaches the key, caps bodies at
+64 KB, accepts only JSON-RPC, and limits each caller to 40 calls per 10 seconds.
+Upstream errors are returned generically so the credential cannot leak in a
+message.
+
+Set `CLOSEMARK_SOLANA_RPC_URL` instead only if the endpoint is genuinely safe to
+publish (no key, or a domain-restricted key). It is emitted verbatim in
+`/runtime-config.js` and takes precedence over the proxy.
+
+`VITE_SOLANA_RPC_URL` remains a build-time fallback; a runtime variable needs no
+rebuild, which matters when the public endpoint rate-limits your visitors.
 
 When the browser RPC is `429`-limited, the app raises `DevnetRateLimitError` and
 backs off instead of retrying per component; a dedicated endpoint removes both

@@ -65,17 +65,32 @@ export class DevnetRateLimitError extends Error {
  */
 declare global {
   interface Window {
-    __CLOSEMARK_CONFIG__?: { solanaRpcUrl?: string }
+    __CLOSEMARK_CONFIG__?: {
+      /** Fully public RPC endpoint, when the provider does not need a secret. */
+      solanaRpcUrl?: string
+      /** Same-origin path that proxies JSON-RPC with a server-held credential. */
+      solanaRpcProxy?: string
+    }
   }
 }
 
-// Guarded because the portfolio tests import this module in Node, where there
-// is no `window` and no runtime config to read.
-const runtimeRpcUrl =
-  typeof window === 'undefined' ? undefined : window.__CLOSEMARK_CONFIG__?.solanaRpcUrl
+/**
+ * The page never holds a provider key: when the deployment has a private RPC
+ * endpoint, the server publishes `/api/rpc` in the runtime config and attaches
+ * the credential itself. `VITE_SOLANA_RPC_URL` remains the build-time fallback.
+ */
+function resolveRpcUrl() {
+  if (typeof window === 'undefined') return undefined
+  const config = window.__CLOSEMARK_CONFIG__
+  const direct = config?.solanaRpcUrl?.trim()
+  if (direct) return direct
+  const proxy = config?.solanaRpcProxy?.trim()
+  if (proxy) return new URL(proxy, window.location.origin).href
+  return undefined
+}
 
 export const SOLANA_RPC_URL =
-  runtimeRpcUrl?.trim()
+  resolveRpcUrl()
   || import.meta.env.VITE_SOLANA_RPC_URL
   || 'https://api.devnet.solana.com'
 

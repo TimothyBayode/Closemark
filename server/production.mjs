@@ -11,8 +11,11 @@
 //   CLOSEMARK_DEADLINE_CONFIG / CLOSEMARK_MAKER_KEYPAIR[_JSON]
 //   CLOSEMARK_QUOTE_STORE    quote SQLite file (default .keys/deadline-quotes.sqlite)
 //   CLOSEMARK_MARKET_DB      history SQLite file (default .data/market-history.sqlite)
-//   CLOSEMARK_DEVNET_RPC_URL RPC used by the sampler
-//   CLOSEMARK_SAMPLE_POOLS   comma-separated pools; defaults to the catalog
+//   CLOSEMARK_DEVNET_RPC_URL RPC used by the service, the sampler and (via
+//                            /api/rpc) the browser; keeps the credential off
+//                            the page
+//   CLOSEMARK_SOLANA_RPC_URL optional public RPC the browser may call directly;
+//                            takes precedence over the /api/rpc proxy//   CLOSEMARK_SAMPLE_POOLS   comma-separated pools; defaults to the catalog
 //   CLOSEMARK_ALLOWED_ORIGIN origin allowed to call the deadline API from a
 //                            different site; unset for same-origin only
 //
@@ -125,6 +128,7 @@ function ensureParent(path) {
 ensureParent(process.env.CLOSEMARK_QUOTE_STORE ?? join(ROOT, '.keys', 'deadline-quotes.sqlite'))
 ensureParent(process.env.CLOSEMARK_MARKET_DB ?? join(ROOT, '.data', 'market-history.sqlite'))
 
+let rpcProxy = null       // created on first /api/rpc request
 let deadline = null      // { handler } once configured
 let deadlineState = 'draft'
 let deadlineError = null
@@ -227,6 +231,9 @@ function healthRoute() {
 
 const postLimiter = createLimiter({ windowMs: 60_000, max: 30 })
 const readLimiter = createLimiter({ windowMs: 60_000, max: 120 })
+// The browser talks JSON-RPC through /api/rpc, so this budget covers one
+// wallet's page load. Providers meter per second, so keep the window short.
+const rpcLimiter = createLimiter({ windowMs: 10_000, max: 40 })
 
 async function route(request) {
   const url = new URL(request.url, 'http://localhost')
@@ -255,11 +262,27 @@ async function route(request) {
     return historyRoute(apiRequest())
   }
 
+  if (path === '/api/rpc') {
+    const wait = rpcLimiter(`rpc:${address}`)
+    if (wait !== true) return rateLimited(wait)
+    const upstream = process.env.CLOSEMARK_DEVNET_RPC_URL?.trim()
+    if (!upstream) {
+      return jsonResponse({
+        error: { code: 'RPC_UNAVAILABLE', message: 'This deployment has no server RPC configured' },
+      }, 503)
+    }
+    rpcProxy ??= (await import('./rpc-proxy.mjs')).createRpcProxy({ upstream })
+    return rpcProxy(apiRequest())
+  }
+
   if (path === '/runtime-config.js') {
-    // Served before the bundle runs; only the public RPC URL belongs here.
+    // Served before the bundle runs. Never put a provider credential here: the
+    // page can fall back to the same-origin /api/rpc proxy instead, which keeps
+    // the key on the server.
     const config = {}
-    const rpc = process.env.CLOSEMARK_SOLANA_RPC_URL?.trim()
-    if (rpc) config.solanaRpcUrl = rpc
+    const publicRpc = process.env.CLOSEMARK_SOLANA_RPC_URL?.trim()
+    if (publicRpc) config.solanaRpcUrl = publicRpc
+    else if (process.env.CLOSEMARK_DEVNET_RPC_URL?.trim()) config.solanaRpcProxy = '/api/rpc'
     return Promise.resolve(new Response(`window.__CLOSEMARK_CONFIG__ = ${JSON.stringify(config)}\n`, {
       status: 200,
       headers: {
